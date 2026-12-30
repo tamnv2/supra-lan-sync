@@ -599,18 +599,22 @@ fn preserved_time_does_not_hide_changed_contents() {
 
 #[test]
 fn add_second_root_after_baseline_and_return_changes() {
-    let (a,b,_) = setup_pair();
-    write(&a.data,"one/a.txt",b"v1");
-    a.node.add_folder("One",&a.data.join("one").to_string_lossy(),vec![]).unwrap();
-    a.node.sync_all(None,false).unwrap();
-    assert!(wait_until(20,|| b.node.current_revision()==1));
-    write(&a.data,"two/b.txt",b"v1");
-    a.node.add_folder("Two",&a.data.join("two").to_string_lossy(),vec![]).unwrap();
-    a.node.sync_all(None,false).unwrap();
-    assert!(wait_until(20,|| b.node.current_revision()==2));
-    assert_eq!(fs::read(b.data.join("Two/b.txt")).unwrap(),b"v1");
-    write(&b.data,"Two/b.txt",b"v2");
-    b.node.sync_all(None,false).unwrap();
-    assert!(wait_until(20,|| a.node.current_revision()==3));
-    assert_eq!(fs::read(a.data.join("two/b.txt")).unwrap(),b"v2");
+    let (a, b, _) = setup_pair();
+    write(&a.data, "one/a.txt", b"v1");
+    a.node
+        .add_folder("One", &a.data.join("one").to_string_lossy(), vec![])
+        .unwrap();
+    a.node.sync_all(None, false).unwrap();
+    assert!(wait_until(20, || b.node.current_revision() == 1));
+    write(&a.data, "two/b.txt", b"v1");
+    a.node
+        .add_folder("Two", &a.data.join("two").to_string_lossy(), vec![])
+        .unwrap();
+    a.node.sync_all(None, false).unwrap();
+    assert!(wait_until(20, || b.node.current_revision() == 2));
+    assert_eq!(fs::read(b.data.join("Two/b.txt")).unwrap(), b"v1");
+    write(&b.data, "Two/b.txt", b"v2");
+    b.node.sync_all(None, false).unwrap();
+    assert!(wait_until(20, || a.node.current_revision() == 3));
+    assert_eq!(fs::read(a.data.join("two/b.txt")).unwrap(), b"v2");
 }

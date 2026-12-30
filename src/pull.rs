@@ -338,7 +338,7 @@ impl NodeInner {
         let manifest = self.db.lock().unwrap().load_manifest(revision);
         let mut out: Vec<(String, String, String)> = Vec::new();
         for folder in folders {
-            let scan = self.scan_and_cache(folder, true)?;
+            let scan = self.scan_and_cache(folder, false)?;
             let excluded = scan::ExclusionSet::new(
                 &folder.exclusions,
                 Some(&self.paths.root),
@@ -461,11 +461,19 @@ impl NodeInner {
         }
         // Kiem tra khong co duong dan tro ra ngoai / qua reparse point
         let mut folders: Vec<Folder> = Vec::new();
-        let missing = affected.iter().any(|id| self.db.lock().unwrap().get_folder(id).is_none());
+        let missing = affected
+            .iter()
+            .any(|id| self.db.lock().unwrap().get_folder(id).is_none());
         if missing {
-            let remote = providers.iter().filter(|(_, _, rev)| *rev >= info.revision)
+            let remote = providers
+                .iter()
+                .filter(|(_, _, rev)| *rev >= info.revision)
                 .filter_map(|(ip, port, _)| self.peer_info_at(ip, *port).ok())
-                .find(|p| affected.iter().all(|id| p.folders.iter().any(|f| &f.folder_id == id)))
+                .find(|p| {
+                    affected
+                        .iter()
+                        .all(|id| p.folders.iter().any(|f| &f.folder_id == id))
+                })
                 .ok_or("Chưa nhận được ánh xạ thư mục của phiên")?;
             self.map_missing(&affected, &remote.folders)?;
         }
@@ -517,7 +525,14 @@ impl NodeInner {
 
         // 2) Kiem tra xung dot (tru khi nguoi dung da chon nhan ban nhom)
         if !force {
-            let monitored: Vec<_> = self.db.lock().unwrap().list_folders().into_iter().filter(|f| f.enabled).collect();
+            let monitored: Vec<_> = self
+                .db
+                .lock()
+                .unwrap()
+                .list_folders()
+                .into_iter()
+                .filter(|f| f.enabled)
+                .collect();
             let conflicts = self.detect_conflicts(&monitored, local_rev)?;
             if !conflicts.is_empty() {
                 let n = conflicts.len();
@@ -916,7 +931,11 @@ impl NodeInner {
             ));
         }
         // 5) Commit revision
-        let commit = self.db.lock().unwrap().commit_applied_revision(&detail, &new_entries, &device_id);
+        let commit =
+            self.db
+                .lock()
+                .unwrap()
+                .commit_applied_revision(&detail, &new_entries, &device_id);
         if let Err(e) = commit {
             self.rollback_undo(undo);
             let _ = self
@@ -973,6 +992,20 @@ impl NodeInner {
             .ok_or("đường dẫn đích không có thư mục cha")?;
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được thư mục {}: {e}", parent.display()))?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+            let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+            let src = wide(staging);
+            let dst = wide(target);
+            if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), 0) } != 0 {
+                return Ok(());
+            }
+            if target.try_exists().map_err(|e| e.to_string())? {
+                return Err(format!("Đích đã được tạo trong lúc nhận: {}", target.display()));
+            }
+        }
         let tmp = parent.join(format!(".sls-tmp-{}", util::random_hex(6)));
         backup::copy_file_buffered(staging, &tmp, backup::COPY_BUF)?;
         // A new file at the destination belongs to the user. Never replace it.
@@ -1192,7 +1225,11 @@ impl NodeInner {
         Ok((entries, folders, digest))
     }
 
-    fn map_missing(&self, folder_ids: &BTreeSet<String>, folders_meta: &[FolderInfo]) -> Result<(), String> {
+    fn map_missing(
+        &self,
+        folder_ids: &BTreeSet<String>,
+        folders_meta: &[FolderInfo],
+    ) -> Result<(), String> {
         let cfg = self.config_snapshot();
         let join_root = cfg
             .join_root
@@ -1362,7 +1399,9 @@ impl NodeInner {
                 .map(|r| r.hash == e.hash && r.size == e.size)
                 .unwrap_or(false);
             if !same {
-                total_bytes = total_bytes.checked_add(e.size).ok_or("Dung lượng không hợp lệ")?;
+                total_bytes = total_bytes
+                    .checked_add(e.size)
+                    .ok_or("Dung lượng không hợp lệ")?;
             }
         }
         self.set_status(|st| {
@@ -1577,7 +1616,9 @@ impl NodeInner {
         // Sao luu noi dung hien tai (neu co) truoc khi khoi phuc
         if target.is_file() {
             let current_size = target.metadata().map_err(|e| e.to_string())?.len();
-            if self.total_backup_bytes().saturating_add(current_size) > cfg.settings.backup_max_mb.saturating_mul(1024 * 1024) {
+            if self.total_backup_bytes().saturating_add(current_size)
+                > cfg.settings.backup_max_mb.saturating_mul(1024 * 1024)
+            {
                 return Err("Kho sao lưu không đủ chỗ để bảo vệ file hiện tại".into());
             }
             let pre_sid = &format!("restore-{}", util::random_hex(12));
@@ -1634,10 +1675,7 @@ impl NodeInner {
             }
         }
         if removed > 0 {
-            self.push_event(
-                "INFO",
-                &format!("Đã dọn {} bản backup hết hạn", removed),
-            );
+            self.push_event("INFO", &format!("Đã dọn {} bản backup hết hạn", removed));
         }
         Ok(removed)
     }

@@ -211,13 +211,42 @@ fn file_time_to_unix_ms(ft: u64) -> i64 {
 }
 
 #[cfg(windows)]
-fn meta_info(md: &std::fs::Metadata) -> MetaInfo {
+fn change_key(path: &Path) -> Option<String> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ,
+    };
+    use windows_sys::Win32::System::Ioctl::FSCTL_READ_FILE_USN_DATA;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    let file = File::options().read(true).share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path).ok()?;
+    let handle = file.as_raw_handle();
+    let mut buf = [0u8; 4096];
+    let mut n = 0;
+    // No volume handle, no journal creation. Only consume the documented V2 record.
+    unsafe {
+        let mut basic: FILE_BASIC_INFO = std::mem::zeroed();
+        if GetFileInformationByHandleEx(handle, FileBasicInfo, (&mut basic as *mut FILE_BASIC_INFO).cast(), std::mem::size_of::<FILE_BASIC_INFO>() as u32) == 0 || basic.ChangeTime == 0 {
+            return None;
+        }
+        if DeviceIoControl(handle, FSCTL_READ_FILE_USN_DATA, std::ptr::null(), 0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n, std::ptr::null_mut()) == 0 || n < 60 || buf[4..6] != [2,0] {
+            return None;
+        }
+        let id = u64::from_le_bytes(buf[8..16].try_into().ok()?);
+        let usn = i64::from_le_bytes(buf[24..32].try_into().ok()?);
+        if usn <= 0 || id == 0 {return None;}
+        Some(format!("v2:{id}:{usn}:{}",basic.ChangeTime))
+    }
+}
+
+#[cfg(windows)]
+fn meta_info(md: &std::fs::Metadata, path: &Path) -> MetaInfo {
     use std::os::windows::fs::MetadataExt;
     let mtime_ms = file_time_to_unix_ms(md.last_write_time());
     let ctime_ms = file_time_to_unix_ms(md.creation_time());
-    // volume_serial_number()/file_index() cần feature windows_by_handle chưa ổn định,
-    // nên khóa cache dựa trên kích thước + mtime + creation time (đã có trong ScanRow).
-    let file_id = String::new();
+    let file_id = change_key(path).unwrap_or_default();
     MetaInfo {
         size: md.len(),
         mtime_ms,
@@ -227,11 +256,11 @@ fn meta_info(md: &std::fs::Metadata) -> MetaInfo {
 }
 
 #[cfg(not(windows))]
-fn meta_info(md: &std::fs::Metadata) -> MetaInfo {
+fn meta_info(md: &std::fs::Metadata, _path: &Path) -> MetaInfo {
     use std::os::unix::fs::MetadataExt;
     let mtime_ms = md.mtime() * 1000 + md.mtime_nsec() / 1_000_000;
     let ctime_ms = md.ctime() * 1000 + md.ctime_nsec() / 1_000_000;
-    let file_id = format!("{}:{}", md.dev(), md.ino());
+    let file_id = format!("{}:{}:{}", md.dev(), md.ino(), md.ctime_nsec());
     MetaInfo {
         size: md.len(),
         mtime_ms,
@@ -357,9 +386,9 @@ pub fn scan_folder(
                         &mut warnings,
                     );
                 }
-                let mi = meta_info(&md);
+                let mi = meta_info(&md, &ent.path());
                 let cached = cache.get(&rel);
-                let reuse = !full_verify
+                let reuse = !full_verify && !mi.file_id.is_empty()
                     && cached
                         .map(|c| {
                             c.kind == EntryKind::File
@@ -382,7 +411,7 @@ pub fn scan_folder(
                     if size != md.len()
                         || size != after.len()
                         || md.modified().ok() != after.modified().ok()
-                        || is_reparse_meta(&after)
+                        || is_reparse_meta(&after) || mi.file_id != meta_info(&after, &ent.path()).file_id
                     {
                         return Err(format!("File thay đổi trong lúc quét: {rel}"));
                     }
@@ -519,8 +548,10 @@ mod tests {
             64 * 1024,
         )
         .unwrap();
-        assert_eq!(res2.hashed_files, 0);
-        assert_eq!(res2.reused_files, 3);
+        let eligible = res.rows.iter().filter(|r| !r.file_id.is_empty()).count() as u64;
+        assert_eq!(res2.hashed_files, 3 - eligible);
+        assert_eq!(res2.reused_files, eligible);
+        assert_eq!(res.entries, res2.entries);
 
         // Full verify bam lai tat ca
         let res3 = scan_folder(

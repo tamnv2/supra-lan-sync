@@ -261,10 +261,7 @@ fn refresh_gui(g: &mut GuiState) {
             (ID_JOIN_GROUP, !joined),
             (ID_ADD_FOLDER, joined),
             (ID_LEAVE, joined),
-            (
-                ID_SYNC,
-                joined && folders.iter().any(|f| f.enabled),
-            ),
+            (ID_SYNC, joined && folders.iter().any(|f| f.enabled)),
         ] {
             EnableWindow(GetDlgItem(hwnd, id as i32), i32::from(enabled && !busy));
         }
@@ -627,25 +624,47 @@ unsafe extern "system" fn form_proc(
 }
 
 unsafe fn edit_folder(hwnd: HWND) {
-    let Some(node) = with_gui(|g| g.node.clone()) else { return };
+    let Some(node) = with_gui(|g| g.node.clone()) else {
+        return;
+    };
     if node.status_snapshot().syncing {
         return;
     }
     let index = SendMessageW(GetDlgItem(hwnd, ID_FOLDERS as i32), LB_GETCURSEL, 0, 0) as usize;
     let folders = node.db.lock().unwrap().list_folders();
     let Some(f) = folders.get(index) else { return };
-    let Some(v) = prompt_form(hwnd, "Cấu hình thư mục", &[
-        ("Tên hiển thị", &f.name, false),
-        ("Loại trừ, phân cách bằng dấu chấm phẩy", &f.exclusions.join("; "), false),
-        ("Đồng bộ (1 = bật, 0 = tạm dừng)", if f.enabled {"1"} else {"0"}, false),
-    ]) else {return};
+    let Some(v) = prompt_form(
+        hwnd,
+        "Cấu hình thư mục",
+        &[
+            ("Tên hiển thị", &f.name, false),
+            (
+                "Loại trừ, phân cách bằng dấu chấm phẩy",
+                &f.exclusions.join("; "),
+                false,
+            ),
+            (
+                "Đồng bộ (1 = bật, 0 = tạm dừng)",
+                if f.enabled { "1" } else { "0" },
+                false,
+            ),
+        ],
+    ) else {
+        return;
+    };
     if !matches!(v[2].trim(), "0" | "1") {
-        msg_box(hwnd,"Chọn 0 hoặc 1.",APP_NAME,MB_OK | MB_ICONWARNING);
+        msg_box(hwnd, "Chọn 0 hoặc 1.", APP_NAME, MB_OK | MB_ICONWARNING);
         return;
     }
     let exclusions = v[1].split(';').map(str::to_owned).collect();
-    if let Err(e) = node.update_folder(&f.folder_id, &v[0], &f.local_path, exclusions, v[2].trim() == "1") {
-        msg_box(hwnd,&e,APP_NAME,MB_OK | MB_ICONERROR);
+    if let Err(e) = node.update_folder(
+        &f.folder_id,
+        &v[0],
+        &f.local_path,
+        exclusions,
+        v[2].trim() == "1",
+    ) {
+        msg_box(hwnd, &e, APP_NAME, MB_OK | MB_ICONERROR);
     }
 }
 

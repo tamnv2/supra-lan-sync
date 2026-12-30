@@ -491,10 +491,9 @@ impl NodeInner {
             &self.stop,
             buf_size,
         )?;
-        self.db
-            .lock()
-            .unwrap()
-            .save_scan(&folder.folder_id, &res.rows)?;
+        if cache.len() != res.rows.len() || res.rows.iter().any(|r| cache.get(&r.path) != Some(r)) {
+            self.db.lock().unwrap().save_scan(&folder.folder_id, &res.rows)?;
+        }
         Ok(res)
     }
 
@@ -753,7 +752,7 @@ impl NodeInner {
         let mut folder_scans: Vec<(Folder, ScanResult)> = Vec::new();
         for folder in &selected {
             self.set_status(|st| st.phase = format!("Đang quét thư mục '{}'...", folder.name));
-            let res = self.scan_and_cache(folder, full_verify || cfg!(windows))?;
+            let res = self.scan_and_cache(folder, full_verify)?;
             for w in res.warnings.iter().take(5) {
                 logging::warn("scan", &format!("[{}] {}", folder.name, w));
             }
