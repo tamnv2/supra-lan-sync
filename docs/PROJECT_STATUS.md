@@ -21,7 +21,11 @@
 ### Kết quả CI gần nhất
 
 - CI (`push` lên `main`, commit `4798773`, run `52776968274`): **PASS** — fmt, clippy `-D warnings`, 18 unit test, 8 integration test, build debug (GUI + CLI), `--bench 8`, audit advisory.
-- Release `v1.0.0`: xem mục 5 “Lịch sử kiểm tra”.
+- Release `v1.0.0` (run `52779170291`, commit `efc5c39`): **PASS** — build release x64 `--locked`, 18 unit + 8 integration test PASS, Inno Setup 6.7.1 đóng gói thành công, smoke test `--version` + `--bench 8` PASS, SHA-256 + manifest + GitHub Release đã tạo.
+  - Release: https://github.com/tamnv2/supra-lan-sync/releases/tag/v1.0.0
+  - `SupraLANSync_Setup_1.0.0.exe` — 3.249.200 byte — SHA-256 `4b5c909cd7f4b7fab8da40ae6b51f26d911567906de9084c6cee85659c3ebffc`
+  - `SupraLANSync.exe` (portable) — 2.968.064 byte — SHA-256 `1822f079f342b4d90a025698e10c5591024f4a2fd060bcf80aecb4d9a5ded950`
+  - `SHA256SUMS.txt`, `release-manifest.json` (`signed: false`, `code_signing: none`) đính kèm release.
 
 ## 2. Giới hạn & khoảng trống đã biết (trung thực)
 
@@ -34,6 +38,8 @@
 7. **Kiểm tra an toàn git**: ứng dụng không chạy bất kỳ lệnh git nào (đạt yêu cầu “không auto git ops”); chưa có màn hình kiểm tra lock/worktree/submodule/LFS riêng.
 8. **Chưa có LICENSE chính thức** trong repo (bổ sung khi có quyết định pháp lý).
 9. **Benchmark** đo trên runner CI (ảo hóa) không đại diện LAN thật; chỉ là smoke test chức năng + số liệu tham khảo.
+10. **Bộ cài xin quyền admin** (UAC) để mở firewall và cài vào Program Files; ứng dụng chạy không cần admin. Inno Setup 6.7.1 bản dùng để đóng gói ghi chú “Non-commercial use only” — nếu dùng thương mại cần xem điều kiện giấy phép của Inno Setup hoặc thay công cụ đóng gói.
+11. **Smoke test bản release** chỉ chạy trên runner CI (headless `--version`, `--bench`); chưa cài thử installer trên máy Windows thật (cần làm trong nghiệm thu thực địa).
 
 ## 3. Việc cần làm để đạt `FIELD_PASS`
 
@@ -62,4 +68,5 @@
 | 2026-12-30 | CI `5dda6e8` (52775334121) | FAIL | Integration: kỳ vọng xung đột/đồng thời sai thiết kế; thiếu phục vụ revision cũ — đã sửa |
 | 2026-12-30 | CI `1301670` (52776150228) | FAIL | Offline resume: máy nguồn không phục vụ file của revision cũ — đã sửa |
 | 2026-12-30 | CI `4798773` (52776968274) | **PASS** | 18 unit + 8 integration PASS, build debug PASS, bench 8 MB PASS |
-| 2026-12-30 | Release `v1.0.0` | xem lần chạy workflow | `gh run list --workflow=release.yml` |
+| 2026-12-30 | Release `v1.0.0` `d9f92af` (52778538694) | FAIL | Inno Setup 6.7.1: directive `AppDisplayName` không hợp lệ — đã bỏ |
+| 2026-12-30 | Release `v1.0.0` `efc5c39` (52779170291) | **PASS** | Release x64, test, Inno Setup, smoke test, SHA-256, manifest, GitHub Release thành công |
