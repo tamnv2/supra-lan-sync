@@ -289,12 +289,8 @@ impl NodeInner {
             .sync_gate
             .lock()
             .map_err(|_| "khóa đồng bộ bị lỗi".to_string())?;
+        self.recover_journal()?;
         self.db.lock().unwrap().reset_group_data()?;
-        {
-            let db = self.db.lock().unwrap();
-            db.set_current_revision(0);
-            db.meta_set("manifest_digest", &manifest_digest(&[]));
-        }
         *self.group_key.write().unwrap() = None;
         let _ = fs::remove_file(&self.paths.group_key_file);
         self.update_config(|cfg| cfg.group = None)?;
@@ -677,7 +673,7 @@ impl NodeInner {
             st.eta_sec = None;
             st.device_status.clear();
         });
-        let res = self.sync_all_inner(folder_ids, full_verify);
+        let res = self.recover_journal().and_then(|_| self.sync_all_inner(folder_ids, full_verify));
         self.syncing.store(false, Ordering::SeqCst);
         match &res {
             Ok(outcome) => match &outcome.session {
@@ -1138,8 +1134,11 @@ impl NodeInner {
             return fail(ch, id, "đường dẫn đi qua symlink/junction".into());
         }
         let root = Path::new(&folder.local_path);
-        if !folder.enabled || ExclusionSet::new(&folder.exclusions, Some(&self.paths.root), root).is_excluded(path, false) {
-            return fail(ch,id,"File đã tạm dừng hoặc bị loại trừ".into());
+        if !folder.enabled
+            || ExclusionSet::new(&folder.exclusions, Some(&self.paths.root), root)
+                .is_excluded(path, false)
+        {
+            return fail(ch, id, "File đã tạm dừng hoặc bị loại trừ".into());
         }
         // Nguồn 1: file hiện tại nếu manifest hiện tại (hoặc revision yêu cầu) khớp hash.
         // Máy nguồn chỉ giữ manifest mới nhất, nên yêu cầu revision cũ vẫn được phục vụ
@@ -1205,7 +1204,8 @@ impl NodeInner {
             Ok(f) => f,
             Err(e) => return fail(ch, id, format!("không mở được file nguồn: {e}")),
         };
-        if !matches!(scan::hash_file(&target, crate::backup::COPY_BUF), Ok((len, ref digest)) if len == size && digest == hash) {
+        if !matches!(scan::hash_file(&target, crate::backup::COPY_BUF), Ok((len, ref digest)) if len == size && digest == hash)
+        {
             return fail(ch, id, "File nguồn đã thay đổi sau khi phát hành".into());
         }
         if offset > 0 && file.seek(SeekFrom::Start(offset)).is_err() {

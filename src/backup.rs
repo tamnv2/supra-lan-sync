@@ -141,9 +141,6 @@ pub fn restore_from_backup(
     ));
     copy_file_buffered(&src, &tmp, COPY_BUF)?;
     clear_readonly(target_abs);
-    if target_abs.exists() {
-        let _ = fs::remove_file(target_abs);
-    }
     fs::rename(&tmp, target_abs).map_err(|e| format!("dat file khoi phuc loi: {e}"))?;
     Ok(())
 }

@@ -67,7 +67,18 @@ impl ExclusionSet {
         let normalized = rel.replace('\\', "/");
         for part in normalized.split('/') {
             let lower = part.to_ascii_lowercase();
-            if matches!(lower.as_str(), ".git-credentials" | ".env" | ".npmrc" | ".pypirc" | "id_rsa" | "id_ed25519" | "id_ecdsa" | ".ssh") || (lower.starts_with(".env.") && lower != ".env.example") || lower == ".supra-lan-sync"
+            if matches!(
+                lower.as_str(),
+                ".git-credentials"
+                    | ".env"
+                    | ".npmrc"
+                    | ".pypirc"
+                    | "id_rsa"
+                    | "id_ed25519"
+                    | "id_ecdsa"
+                    | ".ssh"
+            ) || (lower.starts_with(".env.") && lower != ".env.example")
+                || lower == ".supra-lan-sync"
                 || lower == "$recycle.bin"
                 || lower == "system volume information"
                 || lower.starts_with(".sls-tmp-")
@@ -405,11 +416,20 @@ pub fn scan_folder(
                 stack.push((ent.path(), rel));
             } else if md.is_file() {
                 if lower == ".git/config" || lower.ends_with("/.git/config") {
-                    if md.len() > 1024 * 1024 {return Err(format!("Cần kiểm tra cấu hình Git: {rel}"));}
-                    let config = std::fs::read_to_string(ent.path()).map_err(|e| format!("{rel}: {e}"))?;
+                    if md.len() > 1024 * 1024 {
+                        return Err(format!("Cần kiểm tra cấu hình Git: {rel}"));
+                    }
+                    let config =
+                        std::fs::read_to_string(ent.path()).map_err(|e| format!("{rel}: {e}"))?;
                     if config.lines().any(|line| {
                         let line = line.trim().to_ascii_lowercase();
-                        line.starts_with("extraheader") || line.starts_with("worktree =") || line.split_once("://").is_some_and(|(_, rest)| rest.split('/').next().is_some_and(|host| host.contains('@')))
+                        line.starts_with("extraheader")
+                            || line.starts_with("worktree =")
+                            || line.split_once("://").is_some_and(|(_, rest)| {
+                                rest.split('/')
+                                    .next()
+                                    .is_some_and(|host| host.contains('@'))
+                            })
                     }) {
                         return Err(format!("Cấu hình Git có thông tin xác thực hoặc đường dẫn riêng. Kiểm tra hoặc loại trừ {rel}"));
                     }
