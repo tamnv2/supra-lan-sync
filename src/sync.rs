@@ -1228,21 +1228,6 @@ impl NodeInner {
         if util::validate_rel_path(path).is_err() {
             return fail(ch, id, "đường dẫn không hợp lệ".into());
         }
-        let entry = match self
-            .db
-            .lock()
-            .unwrap()
-            .get_manifest_entry(revision, folder_id, path)
-        {
-            Some(e) if e.kind == EntryKind::File && e.hash == hash => e,
-            _ => {
-                return fail(
-                    ch,
-                    id,
-                    "không có file này trong manifest của revision yêu cầu".into(),
-                )
-            }
-        };
         let folder = match self.db.lock().unwrap().get_folder(folder_id) {
             Some(f) => f,
             None => return fail(ch, id, "không có ánh xạ thư mục".into()),
@@ -1250,28 +1235,58 @@ impl NodeInner {
         if util::ensure_no_reparse_ancestors(Path::new(&folder.local_path), path).is_err() {
             return fail(ch, id, "đường dẫn đi qua symlink/junction".into());
         }
-        let target = match util::safe_join(Path::new(&folder.local_path), path) {
-            Ok(t) => t,
-            Err(e) => return fail(ch, id, e),
-        };
-        let md = match fs::symlink_metadata(&target) {
-            Ok(m) if m.is_file() && !util::is_reparse_meta(&m) => m,
-            _ => {
-                return fail(
-                    ch,
-                    id,
-                    "file nguồn không tồn tại hoặc đã bị thay đổi".into(),
-                )
+        let root = Path::new(&folder.local_path);
+        // Nguồn 1: file hiện tại nếu manifest hiện tại (hoặc revision yêu cầu) khớp hash.
+        // Máy nguồn chỉ giữ manifest mới nhất, nên yêu cầu revision cũ vẫn được phục vụ
+        // miễn là nội dung theo hash vẫn còn.
+        let mut source: Option<(PathBuf, u64)> = None;
+        if let Some(entry) = self
+            .db
+            .lock()
+            .unwrap()
+            .get_manifest_entry(revision, folder_id, path)
+        {
+            if entry.kind == EntryKind::File && entry.hash == hash {
+                if let Ok(t) = util::safe_join(root, path) {
+                    if let Ok(md) = fs::symlink_metadata(&t) {
+                        if md.is_file() && !util::is_reparse_meta(&md) && md.len() == entry.size {
+                            source = Some((t, entry.size));
+                        }
+                    }
+                }
             }
-        };
-        if md.len() != entry.size {
+        }
+        // Nguồn 2: bản backup (file đã bị thay thế/xóa ở revision sau) — tìm theo hash.
+        if source.is_none() {
+            let backups = self.db.lock().unwrap().list_backups();
+            for b in backups {
+                if b.folder_id != folder_id || b.original_path != path {
+                    continue;
+                }
+                let Ok(bt) = util::safe_join(&self.paths.backups_dir, &b.backup_rel) else {
+                    continue;
+                };
+                let Ok((_, h)) = scan::hash_file(&bt, crate::backup::COPY_BUF) else {
+                    continue;
+                };
+                if h == hash {
+                    if let Ok(md) = fs::symlink_metadata(&bt) {
+                        if md.is_file() {
+                            source = Some((bt, md.len()));
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        let Some((target, size)) = source else {
             return fail(
                 ch,
                 id,
-                "file nguồn đã thay đổi kích thước so với manifest".into(),
+                "không có file này trong manifest của revision yêu cầu".into(),
             );
-        }
-        if offset > entry.size {
+        };
+        if offset > size {
             return fail(ch, id, "offset vượt quá kích thước file".into());
         }
         let mut file = match File::open(&target) {
@@ -1284,8 +1299,8 @@ impl NodeInner {
         if ch
             .send_ctrl(&Control::FileStart {
                 id,
-                size: entry.size,
-                hash: entry.hash.clone(),
+                size,
+                hash: hash.to_string(),
             })
             .is_err()
         {
@@ -1331,7 +1346,7 @@ impl NodeInner {
         }
         let _ = ch.send_ctrl(&Control::FileEnd {
             id,
-            hash: entry.hash.clone(),
+            hash: hash.to_string(),
         });
         let _ = ch.flush();
     }

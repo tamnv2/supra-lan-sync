@@ -922,9 +922,15 @@ CREATE TABLE IF NOT EXISTS devices (
         folder_id: &str,
         path: &str,
     ) -> Option<FileEntry> {
+        // DB chỉ giữ manifest hiện tại; nếu revision yêu cầu là revision cũ (máy chậm
+        // đang kéo bù nhiều phiên), tra trong manifest hiện tại và để bên gọi đối chiếu hash.
         self.conn
             .query_row(
-                "SELECT folder_id,path,kind,size,mtime_ms,hash FROM manifests WHERE revision=?1 AND folder_id=?2 AND path=?3",
+                "SELECT folder_id,path,kind,size,mtime_ms,hash FROM manifests
+                 WHERE revision = COALESCE(
+                     (SELECT revision FROM manifests WHERE revision=?1 AND folder_id=?2 AND path=?3 LIMIT 1),
+                     (SELECT CAST(value AS INTEGER) FROM meta WHERE key='current_revision'))
+                   AND folder_id=?2 AND path=?3",
                 params![revision as i64, folder_id, path],
                 |r| {
                     Ok(FileEntry {
