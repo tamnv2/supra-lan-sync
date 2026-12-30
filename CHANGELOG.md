@@ -2,6 +2,12 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## 1.0.2 • Cập nhật thư viện
+
+- Thay thế bản 1.0.1. Nâng rusqlite lên 0.44.0 và libsqlite3-sys lên 0.41.0 để xử lý RUSTSEC-2026-0459. Thay chrono bằng jiff.
+- CI và bước đóng gói kiểm tra Cargo.lock bằng cargo-audit. Dừng nếu không tải hoặc không đọc được cơ sở dữ liệu cảnh báo.
+- Giữ nguyên giao thức 2, mã nhóm và đường dẫn dữ liệu của 1.0.1. Các giới hạn thực địa của 1.0.1 vẫn áp dụng.
+
 ## 1.0.1 • Windows x64
 
 - Đọc giá trị Unicode trước khi đóng hộp thoại. Sửa tạo nhóm, nhập mã, thêm thư mục, cài đặt và khôi phục.

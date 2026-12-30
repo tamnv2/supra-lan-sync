@@ -99,7 +99,9 @@ fn write_line(level: &str, module: &str, message: &str) {
         }
     }
     if guard.is_none() {
-        let path = logger.dir.join(format!("app-{}.log", now.strftime("%Y%m%d")));
+        let path = logger
+            .dir
+            .join(format!("app-{}.log", now.strftime("%Y%m%d")));
         match OpenOptions::new().create(true).append(true).open(&path) {
             Ok(f) => *guard = Some((path, f)),
             Err(_) => return,

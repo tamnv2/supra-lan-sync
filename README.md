@@ -1,10 +1,10 @@
-# Supra LAN Sync v1.0.1
+# Supra LAN Sync v1.0.2
 
 Đồng bộ dữ liệu **ngang hàng trong mạng LAN** cho Windows 10/11 x64 — ứng dụng desktop gốc (Rust + Win32 native, không WebView/Electron), chỉ đồng bộ khi người dùng bấm nút, không cloud, không VPS, không cần Internet.
 
 > **Trạng thái phát hành: `READY_FOR_FIELD_TEST`** — kiểm thử tự động trên GitHub Actions (Windows runner), **chưa** nghiệm thu thực địa trên 3 máy LAN. Bộ cài **chưa ký số (unsigned)** — Windows SmartScreen có thể cảnh báo "Unknown publisher". Xem [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
-## Nâng cấp từ 1.0.0
+## Nâng cấp từ 1.0.0 hoặc 1.0.1
 
 Thoát hẳn ứng dụng từ khay hệ thống trên mọi máy trước khi cài. Giữ nguyên dữ liệu và cấu hình. Cập nhật toàn bộ nhóm lên giao thức 2 trước khi đồng bộ. Máy điều phối cần trực tuyến khi bấm gửi. Thử với thư mục nhỏ trước khi dùng dữ liệu thật.
 
@@ -34,7 +34,7 @@ Tải từ [GitHub Releases](https://github.com/tamnv2/supra-lan-sync/releases):
 
 | Tệp | Mô tả |
 | --- | --- |
-| `SupraLANSync_Setup_1.0.1.exe` | Bộ cài Inno Setup (khuyên dùng), **unsigned** |
+| `SupraLANSync_Setup_1.0.2.exe` | Bộ cài Inno Setup (khuyên dùng), **unsigned** |
 | `SupraLANSync.exe` | Bản chạy trực tiếp (portable) |
 | `SHA256SUMS.txt` | Mã băm SHA-256 để kiểm tra trước khi chạy |
 | `release-manifest.json` | Manifest phát hành (phiên bản, commit, hash, ghi chú unsigned) |
@@ -42,7 +42,7 @@ Tải từ [GitHub Releases](https://github.com/tamnv2/supra-lan-sync/releases):
 Kiểm tra hash (PowerShell):
 
 ```powershell
-Get-FileHash .\SupraLANSync_Setup_1.0.1.exe -Algorithm SHA256
+Get-FileHash .\SupraLANSync_Setup_1.0.2.exe -Algorithm SHA256
 # So sánh với SHA256SUMS.txt
 ```
 
@@ -76,7 +76,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-CI (`.github/workflows/ci.yml`) chạy tự động khi push/PR/lệnh tay. Release (`.github/workflows/release.yml`) chạy khi yêu cầu thủ công, tag phiên bản hoặc hợp nhất chỉ thị phát hành v1.0.1, tạo EXE + installer + SHA-256 + manifest + GitHub Release.
+CI (`.github/workflows/ci.yml`) chạy tự động khi push/PR/lệnh tay. Release (`.github/workflows/release.yml`) chạy khi yêu cầu thủ công, tag phiên bản hoặc hợp nhất chỉ thị phát hành v1.0.2, tạo EXE + installer + SHA-256 + manifest + GitHub Release.
 
 > **Lưu ý:** không chạy build release nặng trên máy người dùng; mọi biên dịch/đóng gói thực hiện trên GitHub Actions runner `windows-latest`.
 
