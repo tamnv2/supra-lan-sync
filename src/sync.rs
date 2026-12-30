@@ -673,7 +673,9 @@ impl NodeInner {
             st.eta_sec = None;
             st.device_status.clear();
         });
-        let res = self.recover_journal().and_then(|_| self.sync_all_inner(folder_ids, full_verify));
+        let res = self
+            .recover_journal()
+            .and_then(|_| self.sync_all_inner(folder_ids, full_verify));
         self.syncing.store(false, Ordering::SeqCst);
         match &res {
             Ok(outcome) => match &outcome.session {

@@ -624,18 +624,42 @@ fn add_second_root_after_baseline_and_return_changes() {
 fn journal_does_not_replace_concurrent_local_edit() {
     let a = new_node("A");
     a.node.create_group("Home").unwrap();
-    let id = a.node.add_folder("Work",&a.data.to_string_lossy(),vec![]).unwrap();
-    write(&a.data,"note.txt",b"original");
+    let id = a
+        .node
+        .add_folder("Work", &a.data.to_string_lossy(), vec![])
+        .unwrap();
+    write(&a.data, "note.txt", b"original");
     let path = a.data.join("note.txt");
-    let (rel,_) = supra_lan_sync::backup::move_to_backup(&a.node.paths.backups_dir,"session",&id,"note.txt",&path).unwrap();
+    let (rel, _) = supra_lan_sync::backup::move_to_backup(
+        &a.node.paths.backups_dir,
+        "session",
+        &id,
+        "note.txt",
+        &path,
+    )
+    .unwrap();
     let expected = blake3::hash(b"incoming").to_hex().to_string();
-    a.node.db.lock().unwrap().add_journal("session","upsert",&id,"note.txt",Some(&rel),&expected,true,"backup_done").unwrap();
-    write(&a.data,"note.txt",b"local");
-    assert!(a.node.sync_all(None,false).is_err());
-    assert_eq!(fs::read(&path).unwrap(),b"local");
-    assert_eq!(a.node.db.lock().unwrap().list_journal().len(),1);
-    write(&a.data,"note.txt",b"incoming");
-    a.node.sync_all(None,false).unwrap();
-    assert_eq!(fs::read(&path).unwrap(),b"original");
+    a.node
+        .db
+        .lock()
+        .unwrap()
+        .add_journal(
+            "session",
+            "upsert",
+            &id,
+            "note.txt",
+            Some(&rel),
+            &expected,
+            true,
+            "backup_done",
+        )
+        .unwrap();
+    write(&a.data, "note.txt", b"local");
+    assert!(a.node.sync_all(None, false).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"local");
+    assert_eq!(a.node.db.lock().unwrap().list_journal().len(), 1);
+    write(&a.data, "note.txt", b"incoming");
+    a.node.sync_all(None, false).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"original");
     assert!(a.node.db.lock().unwrap().list_journal().is_empty());
 }

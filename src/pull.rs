@@ -711,7 +711,9 @@ impl NodeInner {
                                 self.db.lock().unwrap().set_journal_state(jid, "done");
                             } else if md.is_dir() {
                                 // Thu muc chi bi xoa khi rong (khong xoa file khong duoc dong bo ben trong)
-                                fs::remove_dir(&target).map_err(|e| format!("Không xóa được thư mục {}: {e}",target.display()))?;
+                                fs::remove_dir(&target).map_err(|e| {
+                                    format!("Không xóa được thư mục {}: {e}", target.display())
+                                })?;
                                 {
                                     let jid = self.db.lock().unwrap().add_journal(
                                         &info.session_id,
@@ -1708,27 +1710,43 @@ impl NodeInner {
                 self.db.lock().unwrap().delete_journal(row.id);
                 continue;
             }
-            let f = self.db.lock().unwrap().get_folder(&row.folder_id).ok_or("Thiếu ánh xạ khi phục hồi")?;
+            let f = self
+                .db
+                .lock()
+                .unwrap()
+                .get_folder(&row.folder_id)
+                .ok_or("Thiếu ánh xạ khi phục hồi")?;
             let root = Path::new(&f.local_path);
             util::ensure_no_reparse_ancestors(root, &row.path)?;
             let target = util::safe_join(root, &row.path)?;
             if let Some(brel) = &row.backup_rel {
-                util::ensure_no_reparse_ancestors(&self.paths.backups_dir,brel)?;
-                let backup = util::safe_join(&self.paths.backups_dir,brel)?;
+                util::ensure_no_reparse_ancestors(&self.paths.backups_dir, brel)?;
+                let backup = util::safe_join(&self.paths.backups_dir, brel)?;
                 if backup.try_exists().map_err(|e| e.to_string())? {
-                    let original = scan::hash_file(&backup,backup::COPY_BUF)?.1;
+                    let original = scan::hash_file(&backup, backup::COPY_BUF)?.1;
                     let exists = target.try_exists().map_err(|e| e.to_string())?;
-                    if !exists || !file_matches_hash(&target,&original) {
-                        if exists && (row.expected_hash.is_empty() || !file_matches_hash(&target,&row.expected_hash)) {
-                            return Err(format!("Có chỉnh sửa riêng sau sự cố, giữ nguyên {} và bản sao {}",target.display(),backup.display()));
+                    if !exists || !file_matches_hash(&target, &original) {
+                        if exists
+                            && (row.expected_hash.is_empty()
+                                || !file_matches_hash(&target, &row.expected_hash))
+                        {
+                            return Err(format!(
+                                "Có chỉnh sửa riêng sau sự cố, giữ nguyên {} và bản sao {}",
+                                target.display(),
+                                backup.display()
+                            ));
                         }
-                        backup::restore_from_backup(&self.paths.backups_dir,brel,&target)?;
+                        backup::restore_from_backup(&self.paths.backups_dir, brel, &target)?;
                         restored += 1;
                     }
                 } else if row.state != "pending" || !target.is_file() {
                     return Err(format!("Không tìm thấy bản sao phục hồi: {brel}"));
                 }
-            } else if row.op == "upsert" && !row.had_backup && target.is_file() && file_matches_hash(&target,&row.expected_hash) {
+            } else if row.op == "upsert"
+                && !row.had_backup
+                && target.is_file()
+                && file_matches_hash(&target, &row.expected_hash)
+            {
                 clear_readonly(&target);
                 fs::remove_file(&target).map_err(|e| e.to_string())?;
             } else if row.op == "delete_dir" {

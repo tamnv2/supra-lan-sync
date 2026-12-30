@@ -232,15 +232,15 @@ fn group_text(node: &Node, folders: &[FolderStats]) -> String {
 }
 
 fn sync_trigger(node: &Node) {
-    if node.syncing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    static REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if node.status_snapshot().syncing || REQUESTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    // Tra lai co cho sync_all tu quan ly.
-    node.syncing
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+    node.push_event("INFO", "Đang chuẩn bị gửi thay đổi từ máy này");
     let n = node.clone();
     std::thread::spawn(move || {
         let _ = n.sync_all(None, false);
+        REQUESTED.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }
 
@@ -261,7 +261,10 @@ fn refresh_gui(g: &mut GuiState) {
             EnableWindow(GetDlgItem(hwnd, id as i32), i32::from(enabled && !busy));
         }
         // Trang thai
-        let heading = if joined {
+        let ready = !folders.is_empty() && status_text(&node) == "Chưa cấu hình thư mục";
+        let heading = if joined && ready {
+            "Sẵn sàng".into()
+        } else if joined {
             status_text(&node)
         } else {
             "Tạo nhóm hoặc tham gia bằng mã nhóm".into()
@@ -671,10 +674,6 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
     match id {
         ID_SYNC | ID_TRAY_SYNC => {
             sync_trigger(&node);
-            node.push_event(
-                "INFO",
-                "Đã bắt đầu đồng bộ tất cả máy (do người dùng bấm nút)",
-            );
         }
         ID_DONE => {}
         ID_CREATE_GROUP => {
@@ -1118,7 +1117,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
             }
             let r = msg_box(
                 hwnd,
-                "Rời nhóm?\n\nChỉ xoá cấu hình nhóm trên máy này. Dữ liệu đã đồng bộ trong các thư mục KHÔNG bị xoá. Muốn tham gia lại cần mã nhóm.",
+                "Rời nhóm?\n\nMáy này sẽ mất ánh xạ thư mục và lịch sử phiên. Hãy khôi phục bản sao cần dùng trước khi rời nhóm. Dữ liệu đã đồng bộ trong các thư mục KHÔNG bị xoá. Muốn tham gia lại cần mã nhóm.",
                 "Rời nhóm",
                 MB_YESNO | MB_ICONWARNING,
             );

@@ -9,6 +9,7 @@ public static class DesktopTest {
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr hwnd,string text);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr wp,string text);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr wp,IntPtr lp);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hwnd,int x,int y,int w,int h,bool repaint);
   [StructLayout(LayoutKind.Sequential)] public struct Rect {public int L,T,R,B;}
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out Rect r);
@@ -42,6 +43,17 @@ try {
             [DesktopTest]::Verify($window,$id)
         }
         Write-Host "Layout passed $size"
+        if ($size[0] -eq 900 -and $env:GITHUB_ACTIONS -eq 'true') {
+            # Capture the clean, isolated dashboard before creating a group. Never capture codes.
+            Add-Type -AssemblyName System.Drawing
+            $bitmap = [System.Drawing.Bitmap]::new(900,690)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $dc = $graphics.GetHdc()
+            try { $ok = [DesktopTest]::PrintWindow($window,$dc,2) }
+            finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
+            if ($ok) { $bitmap.Save((Join-Path $pwd 'dashboard.png'),[System.Drawing.Imaging.ImageFormat]::Png) }
+            $bitmap.Dispose()
+        }
     }
     [void][DesktopTest]::PostMessage([DesktopTest]::GetDlgItem($window,1010),0xf5,0,0)
     $form = Wait-WindowClass 'SupraLANSyncFormWnd'

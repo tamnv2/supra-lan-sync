@@ -2,14 +2,15 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v1.0.0"
+    branches: [main]
+    paths: [".github/releases/v1.0.1"]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (must match Cargo.toml version, e.g. v1.0.0)"
+        description: "Release tag (must match Cargo.toml version, e.g. v1.0.1)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.1"
         type: string
 
 permissions:
@@ -36,10 +37,12 @@ jobs:
 
       - name: Resolve and validate release tag
         id: ver
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.0.1 -Raw).Trim() }
           $meta = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if (-not $tag.StartsWith("v")) { throw "Tag must start with v (got: $tag)" }
           if ($tag -ne "v$meta") { throw "Tag $tag does not match Cargo.toml version $meta" }
@@ -118,6 +121,18 @@ jobs:
           & "dist\SupraLANSync.exe" --bench 8
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check Win32 controls and create group on packaged EXE
+        timeout-minutes: 2
+        run: ./scripts/windows-smoke.ps1 -Exe ./dist/SupraLANSync.exe
+
+      - name: Save isolated dashboard preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard
+          path: dashboard.png
+          retention-days: 5
+          if-no-files-found: warn
+
       - name: Generate SHA-256 and release manifest
         shell: pwsh
         run: |
@@ -178,6 +193,10 @@ jobs:
           $notes = @"
           Supra LAN Sync $version (Windows 10/11 x64) - unsigned build
 
+          Cập nhật tất cả máy cùng lúc. Giao thức v2 yêu cầu máy điều phối trực tuyến khi phát hành phiên mới.
+          Sửa lỗi mất nội dung khi bấm OK, bố cục co giãn, đồng bộ nhiều thư mục và bảo vệ file cục bộ.
+          Chưa nghiệm thu trên 3 máy vật lý với 54 GB. Xem docs/PROJECT_STATUS.md.
+
           Artifacts:
           - SupraLANSync_Setup_$version.exe (Inno Setup installer, unsigned)
           - SupraLANSync.exe (portable executable)
@@ -188,14 +207,11 @@ jobs:
           Verify the SHA-256 in SHA256SUMS.txt before running. Status: READY_FOR_FIELD_TEST (not field-verified).
           "@
           $notes | Set-Content -Path "dist\release-notes.md" -Encoding utf8
-          $exists = $false
-          try {
-            gh release view $tag --repo "${{ github.repository }}" | Out-Null
-            if ($LASTEXITCODE -eq 0) { $exists = $true }
-          } catch { $exists = $false }
-          if ($exists) {
-            gh release upload $tag "dist\SupraLANSync_Setup_$version.exe" "dist\SupraLANSync.exe" "dist\SHA256SUMS.txt" "dist\release-manifest.json" --repo "${{ github.repository }}" --clobber
-            gh release edit $tag --repo "${{ github.repository }}" --title "Supra LAN Sync $version" --notes-file "dist\release-notes.md"
-          } else {
-            gh release create $tag "dist\SupraLANSync_Setup_$version.exe" "dist\SupraLANSync.exe" "dist\SHA256SUMS.txt" "dist\release-manifest.json" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Supra LAN Sync $version" --notes-file "dist\release-notes.md"
+          gh release create $tag "dist\SupraLANSync_Setup_$version.exe" "dist\SupraLANSync.exe" "dist\SHA256SUMS.txt" "dist\release-manifest.json" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Supra LAN Sync $version" --notes-file "dist\release-notes.md"
+          if ($LASTEXITCODE -ne 0) { throw "Release creation failed" }
+          $published = gh release view $tag --json url,assets,tagName,isDraft | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $published.isDraft -or $published.tagName -ne $tag) { throw "Release verification failed" }
+          foreach ($file in @("SupraLANSync_Setup_$version.exe","SupraLANSync.exe","release-manifest.json","SHA256SUMS.txt")) {
+            if ($file -notin $published.assets.name) { throw "Missing $file" }
           }
+          $published | ConvertTo-Json -Depth 4

@@ -2,6 +2,15 @@
 
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
+## 1.0.1 • Windows x64
+
+- Đọc giá trị Unicode trước khi đóng hộp thoại. Sửa tạo nhóm, nhập mã, thêm thư mục, cài đặt và khôi phục.
+- Bố cục co giãn, thanh thao tác bên trái, sửa tên và bộ lọc khi nhấp đúp thư mục.
+- Dừng khi quét thiếu dữ liệu, gặp khóa Git hoặc phát hiện dữ liệu nền cục bộ khác biệt. Tải và xác minh trước khi thay thế. Kiểm tra giới hạn sao lưu khi khôi phục.
+- Đọc USN từng file trên Windows khi có thể, băm lại nếu thiếu bằng chứng, bỏ ghi cache không đổi. Gộp các phiên bị bỏ lỡ và nhận thư mục mới.
+- Giao thức 2 yêu cầu nâng cấp mọi máy và giữ máy điều phối trực tuyến khi gửi. Giới hạn firewall của bộ cài vào mạng Private, LocalSubnet và hai cổng mặc định.
+- Kiểm thử Win32 trên GitHub Actions. Chưa ký số, chưa nghiệm thu thực địa.
+
 ## [1.0.0] — 2026-12-30
 
 ### Thêm mới

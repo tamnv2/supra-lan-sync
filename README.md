@@ -1,8 +1,14 @@
-# Supra LAN Sync v1.0.0
+# Supra LAN Sync v1.0.1
 
 Đồng bộ dữ liệu **ngang hàng trong mạng LAN** cho Windows 10/11 x64 — ứng dụng desktop gốc (Rust + Win32 native, không WebView/Electron), chỉ đồng bộ khi người dùng bấm nút, không cloud, không VPS, không cần Internet.
 
-> **Trạng thái phát hành: `READY_FOR_FIELD_TEST`** — đã build/test tự động trên GitHub Actions (Windows runner), **chưa** nghiệm thu thực địa trên 3 máy LAN. Bộ cài **chưa ký số (unsigned)** — Windows SmartScreen có thể cảnh báo "Unknown publisher". Xem [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+> **Trạng thái phát hành: `READY_FOR_FIELD_TEST`** — kiểm thử tự động trên GitHub Actions (Windows runner), **chưa** nghiệm thu thực địa trên 3 máy LAN. Bộ cài **chưa ký số (unsigned)** — Windows SmartScreen có thể cảnh báo "Unknown publisher". Xem [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+
+## Nâng cấp từ 1.0.0
+
+Thoát hẳn ứng dụng từ khay hệ thống trên mọi máy trước khi cài. Giữ nguyên dữ liệu và cấu hình. Cập nhật toàn bộ nhóm lên giao thức 2 trước khi đồng bộ. Máy điều phối cần trực tuyến khi bấm gửi. Thử với thư mục nhỏ trước khi dùng dữ liệu thật.
+
+Nhấp đúp tên thư mục để đổi tên, cấu hình ngoại lệ hoặc tạm dừng. Ứng dụng tự bỏ qua một số tệp bí mật phổ biến. Kiểm tra danh sách loại trừ riêng trước khi chia sẻ dự án. Đóng Git, IDE và tiến trình build đang ghi file. Chủ động loại trừ worktree có liên kết ngoài thư mục.
 
 ## Tính năng chính
 
@@ -12,12 +18,12 @@
 - **Toàn vẹn BLAKE3** cho từng file, manifest và manifest digest.
 - **Mạng LAN**: UDP broadcast discovery (cổng 47811) + nhập IP thủ công; TCP 47812. Hoạt động khi Internet hỏng.
 - **Mô hình phiên bản**: revision tăng đơn điệu, `Session ID`, `Group ID`, `Source Device`, `Base/New Revision`, `manifest digest`, trạng thái từng máy đích; **baseline toàn bộ** cho máy mới, **tăng dần (incremental)** cho phiên sau.
-- **Điều phối viên (coordinator) + fencing token/epoch**: chỉ một máy được phát hành tại một thời điểm; failover khi coordinator offline; không split-brain.
+- **Điều phối viên (coordinator) + fencing token/epoch**: chỉ một máy được phát hành tại một thời điểm; máy điều phối phải trực tuyến khi phát hành phiên mới.
 - **Ngoại tuyến & resume**: phiên được kéo lại khi máy online; tải file dở dang được tiếp tục (staging + hash kiểm tra).
 - **Không ghi đè dữ liệu cục bộ chưa đồng bộ**: phát hiện xung đột, hiển thị và để người dùng chọn (giữ bản cục bộ hoặc nhận bản nhóm; bản bị thay thế luôn được backup trước).
 - **Backup & khôi phục**: mặc định giữ **7 ngày / 5 GB**, có thể khôi phục từng file; chính sách lưu trữ tự dọn.
 - **An toàn đường dẫn**: chặn traversal, absolute path, symlink/junction, ghi vào thư mục hệ thống/hồ sơ người dùng; hỗ trợ loại trừ theo glob.
-- **Hiệu năng**: idle ~0% CPU (sự kiện + poll thưa), RAM thấp, truyền theo luồng với buffer có giới hạn (mặc định 256 KiB/khối), 3 chế độ **Tiết kiệm / Cân bằng / Tối đa**.
+- **Hiệu năng**: truyền theo luồng với buffer có giới hạn (mặc định 256 KiB/khối), 3 chế độ **Tiết kiệm / Cân bằng / Tối đa**.
 - **Tray icon**, single-instance, tự khởi động cùng Windows (tùy chọn), không cần quyền admin để chạy.
 - **Log có cấu trúc**, xoay vòng theo kích thước (5 MB), tự xóa sau 7 ngày, không ghi bí mật.
 - **Bảo mật**: DPAPI bảo vệ `identity.bin` và `group.key`; giới hạn kích thước frame; timeout; rate limit; thu hồi thiết bị ở tầng xác thực.
@@ -28,7 +34,7 @@ Tải từ [GitHub Releases](https://github.com/tamnv2/supra-lan-sync/releases):
 
 | Tệp | Mô tả |
 | --- | --- |
-| `SupraLANSync_Setup_1.0.0.exe` | Bộ cài Inno Setup (khuyên dùng), **unsigned** |
+| `SupraLANSync_Setup_1.0.1.exe` | Bộ cài Inno Setup (khuyên dùng), **unsigned** |
 | `SupraLANSync.exe` | Bản chạy trực tiếp (portable) |
 | `SHA256SUMS.txt` | Mã băm SHA-256 để kiểm tra trước khi chạy |
 | `release-manifest.json` | Manifest phát hành (phiên bản, commit, hash, ghi chú unsigned) |
@@ -36,11 +42,11 @@ Tải từ [GitHub Releases](https://github.com/tamnv2/supra-lan-sync/releases):
 Kiểm tra hash (PowerShell):
 
 ```powershell
-Get-FileHash .\SupraLANSync_Setup_1.0.0.exe -Algorithm SHA256
+Get-FileHash .\SupraLANSync_Setup_1.0.1.exe -Algorithm SHA256
 # So sánh với SHA256SUMS.txt
 ```
 
-Bộ cài cho phép chọn: shortcut Desktop/Start Menu, tự khởi động cùng Windows, mở firewall (TCP 47812 / UDP 47811 trên mạng Private/Domain). Cấu hình, nhóm, chỉ mục SQLite, backup và log nằm tại `%LOCALAPPDATA%\SupraLANSync`; **gỡ cài đặt không xóa dữ liệu đã đồng bộ** và không xóa thư mục trạng thái này.
+Bộ cài cho phép chọn: shortcut Desktop/Start Menu, tự khởi động cùng Windows, mở firewall (TCP 47812 / UDP 47811 trên mạng Private, LocalSubnet). Cấu hình, nhóm, chỉ mục SQLite, backup và log nằm tại `%LOCALAPPDATA%\SupraLANSync`; **gỡ cài đặt không xóa dữ liệu đã đồng bộ** và không xóa thư mục trạng thái này.
 
 ## Sử dụng nhanh (3 máy)
 
@@ -70,7 +76,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-CI (`.github/workflows/ci.yml`) chạy tự động khi push/PR/lệnh tay. Release (`.github/workflows/release.yml`) chỉ chạy khi `workflow_dispatch` hoặc tag `v1.0.0`, tạo EXE + installer + SHA-256 + manifest + GitHub Release.
+CI (`.github/workflows/ci.yml`) chạy tự động khi push/PR/lệnh tay. Release (`.github/workflows/release.yml`) chạy khi yêu cầu thủ công, tag phiên bản hoặc hợp nhất chỉ thị phát hành v1.0.1, tạo EXE + installer + SHA-256 + manifest + GitHub Release.
 
 > **Lưu ý:** không chạy build release nặng trên máy người dùng; mọi biên dịch/đóng gói thực hiện trên GitHub Actions runner `windows-latest`.
 
