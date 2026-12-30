@@ -210,7 +210,6 @@ impl AppPaths {
         let root = root_override
             .or_else(|| std::env::var("SUPRA_LAN_SYNC_HOME").ok().map(PathBuf::from))
             .unwrap_or_else(default_root);
-        let root = root;
         AppPaths {
             config_file: root.join("config.json"),
             identity_file: root.join("identity.bin"),

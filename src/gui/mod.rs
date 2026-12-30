@@ -85,6 +85,7 @@ fn with_gui<R>(f: impl FnOnce(&mut GuiState) -> R) -> Option<R> {
     GUI.get().and_then(|m| m.lock().ok().map(|mut g| f(&mut g)))
 }
 
+#[allow(dead_code)]
 struct FormState {
     hwnd: isize,
     edits: Vec<isize>,

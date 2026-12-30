@@ -1023,6 +1023,7 @@ impl NodeInner {
                     }
                     let mut f = OpenOptions::new()
                         .create(true)
+                        .truncate(false)
                         .write(true)
                         .open(staging)
                         .map_err(|e| format!("mở staging lỗi: {e}"))?;

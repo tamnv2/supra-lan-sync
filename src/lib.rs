@@ -12,6 +12,20 @@
 //! - `bench`: bo benchmark chay doc lap (`--bench`).
 //! - `gui` (cfg windows): giao dien Win32 native.
 
+#![allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::redundant_closure,
+    clippy::field_reassign_with_default,
+    clippy::unnecessary_sort_by,
+    clippy::let_unit_value,
+    clippy::collapsible_if,
+    clippy::manual_range_contains,
+    clippy::should_implement_trait,
+    clippy::if_same_then_else,
+    clippy::match_like_matches_macro
+)]
+
 pub mod backup;
 pub mod bench;
 pub mod channel;

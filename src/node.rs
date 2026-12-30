@@ -21,7 +21,7 @@ pub const PEER_ONLINE_TIMEOUT_MS: i64 = 15_000;
 const MAX_CONNECTIONS: usize = 48;
 const EVENT_RING: usize = 300;
 
-enum WorkerMsg {
+pub enum WorkerMsg {
     Pull,
     Shutdown,
 }

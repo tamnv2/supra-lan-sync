@@ -20,6 +20,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 pub const LOCK_LEASE_MS: i64 = 120_000;
+#[allow(dead_code)]
 const MAX_CONFLICT_ROWS: usize = 200;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
