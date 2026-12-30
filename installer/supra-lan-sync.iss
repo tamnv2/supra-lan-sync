@@ -12,7 +12,6 @@
 AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppDisplayName={#MyAppName}
 AppPublisher={#MyAppPublisher}
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoDescription={#MyAppName} Setup
