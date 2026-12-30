@@ -15,7 +15,7 @@ Giả định kẻ tấn công:
 | Mã nhóm | `SLS1-<group_id 16 hex>-<secret base32 24 ký tự>` | Secret 120 bit; `group_id` 64 bit |
 | KDF khóa nhóm | Argon2id (m=19 MiB, t=2, p=1, out=32) với salt = `group_id` | `crypto::GroupCode::derive_key` |
 | Trao đổi khóa | X25519 (ephemeral mỗi kết nối) | Chống forward secrecy trước khi lộ khóa nhóm |
-| AEAD | ChaCha20-Poly1305 | Khóa tách theo hướng, nonce = counter, AAD = hướng‖counter |
+| AEAD | ChaCha20-Poly1305 | Khóa tách theo hướng (c2s/s2c), nonce = counter, AAD = `0x63`‖counter |
 | Xác thực bắt tay | AEAD với khóa dẫn xuất từ transcript + `group_key` | Xác thực hai chiều khóa nhóm |
 | Băm toàn vẹn | BLAKE3 | File, manifest, manifest digest |
 | Bảo vệ bí mật nghỉ | Windows DPAPI (CurrentUser) | `identity.bin`, `group.key` |

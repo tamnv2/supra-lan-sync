@@ -32,8 +32,8 @@ Tất cả số nguyên nhiều byte dùng **big-endian**.
 ```
 
 - `total = 8 + ciphertext.len()`; yêu cầu `8 + 16 <= total <= MAX_FRAME_LEN` (1 MiB + 64 KiB).
-- Nonce 12 byte = `0x00000000 || ctr (u64 BE)`; AAD 9 byte = `dir_byte || ctr (u64 BE)`.
-- `dir_byte`: `0xC2` (client→server), `0x53` (server→client) — xem `channel.rs`.
+- Nonce 12 byte = `0x00000000 || ctr (u64 BE)`; AAD 9 byte = `0x63 ('c') || ctr (u64 BE)`.
+- Hướng được bảo vệ bằng **khóa riêng**: client gửi bằng `send_key = c2s`, server gửi bằng `send_key = s2c`; mỗi bên nhận bằng khóa đối ứng. AAD dùng chung byte `0x63` cho cả hai hướng.
 - `ctr` gửi bắt đầu từ 0, tăng 1 mỗi frame; bên nhận yêu cầu `ctr` khớp chính xác bộ đếm kỳ vọng → **chống replay/reorder**.
 - Khóa gửi/nhận tách biệt: `send_key = HKDF-like BLAKE3("supra-lan-sync/v1/c2s", handshake_key)`, `recv_key = ...("s2c", ...)` (hướng ngược lại ở mỗi phía).
 - Payload sau giải mã:

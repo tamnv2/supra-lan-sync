@@ -487,7 +487,8 @@ impl SecureChannel {
     }
 
     pub fn recv_frame(&mut self) -> Result<Frame, String> {
-        let payload = recv_payload(&mut self.stream, &self.recv_key, b"s", &mut self.recv_ctr)?;
+        // AAD dùng chung byte 0x63 ("c"); hướng được bảo vệ bằng khóa send/recv tách biệt.
+        let payload = recv_payload(&mut self.stream, &self.recv_key, b"c", &mut self.recv_ctr)?;
         self.recv_bytes += (payload.len() + 28) as u64;
         decode_payload(&payload)
     }

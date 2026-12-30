@@ -38,8 +38,12 @@ impl ExclusionSet {
                 candidates.push(format!("{p}/**"));
                 candidates.push(format!("**/{p}/**"));
             } else if p.contains('/') {
+                // Pattern chứa dấu "/" được coi là đường dẫn tương đối (có thể là thư mục):
+                // khớp chính nó, mọi thứ bên trong nó, và ở mọi độ sâu.
                 candidates.push(p.to_string());
                 candidates.push(format!("**/{p}"));
+                candidates.push(format!("{p}/**"));
+                candidates.push(format!("**/{p}/**"));
             } else {
                 candidates.push(p.to_string());
                 candidates.push(format!("**/{p}"));
@@ -488,8 +492,8 @@ mod tests {
         assert!(paths.contains(&"sub"));
         assert!(paths.contains(&"sub/empty"));
         assert!(!paths.iter().any(|p| p.ends_with(".log")));
-        assert_eq!(res.total_files, 2);
-        assert_eq!(res.hashed_files, 2);
+        assert_eq!(res.total_files, 3);
+        assert_eq!(res.hashed_files, 3);
         let hash_a = res
             .entries
             .iter()
@@ -516,7 +520,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(res2.hashed_files, 0);
-        assert_eq!(res2.reused_files, 2);
+        assert_eq!(res2.reused_files, 3);
 
         // Full verify bam lai tat ca
         let res3 = scan_folder(
@@ -530,7 +534,7 @@ mod tests {
             64 * 1024,
         )
         .unwrap();
-        assert_eq!(res3.hashed_files, 2);
+        assert_eq!(res3.hashed_files, 3);
 
         // Sua noi dung cung kich thuoc nhung khac mtime
         fs::write(root.join("a.txt"), b"world").unwrap();
