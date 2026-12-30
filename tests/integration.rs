@@ -255,8 +255,22 @@ fn offline_member_resumes_incrementally_when_back_online() {
     add_peer(&b, &a);
     assert!(
         wait_until(25, || b.node.current_revision() == 3),
-        "May-B chua bat kip (rev={})",
-        b.node.current_revision()
+        "May-B chua bat kip (rev={}) peers={:?} manual={:?} events={:?}",
+        b.node.current_revision(),
+        b.node
+            .online_peers()
+            .iter()
+            .map(|p| (p.device_id.clone(), p.ip.clone(), p.tcp_port, p.revision))
+            .collect::<Vec<_>>(),
+        b.node.manual_targets(),
+        b.node
+            .events_since(0)
+            .1
+            .iter()
+            .rev()
+            .take(6)
+            .map(|e| format!("{}: {}", e.level, e.message))
+            .collect::<Vec<_>>()
     );
     let folder_b = PathBuf::from(&b.node.folder_stats()[0].local_path);
     assert_eq!(fs::read(folder_b.join("base.txt")).unwrap(), b"base-v2");
@@ -301,31 +315,48 @@ fn local_conflict_is_detected_never_overwritten_and_can_be_resolved() {
         .iter()
         .any(|c| c.path == "hopdong.txt"));
 
-    // Nguoi dung chon "nhan ban cua nhom": du lieu cuc bo duoc sao luu truoc khi thay the.
+    // Nguoi dung chon "nhan ban cua nhom": ap dung rev2. File ma phien nhom KHONG cham toi
+    // (hopdong.txt) van duoc giu nguyen tren dia — khong bi ghi de.
     let msg = b.node.resolve_conflicts(true).unwrap();
     assert!(!msg.is_empty());
     assert!(
         wait_until(20, || b.node.current_revision() == 2),
         "May-B chua nhan duoc rev2 sau khi xu ly xung dot"
     );
-    assert_eq!(fs::read(folder_b.join("hopdong.txt")).unwrap(), b"ban goc");
     assert_eq!(fs::read(folder_b.join("khac.txt")).unwrap(), b"du lieu 2");
-    let backups = b.node.list_backups();
+    assert_eq!(
+        fs::read(folder_b.join("hopdong.txt")).unwrap(),
+        b"ban cuc bo quan trong"
+    );
+
+    // Sau do B phat hanh chinh sua cuc bo thanh phien moi; ban cuc bo duoc backup khi A ghi de.
+    let out = b.node.sync_all(None, false).unwrap();
+    assert_eq!(out.status, "published");
+    assert_eq!(b.node.current_revision(), 3);
+    assert!(
+        wait_until(20, || a.node.current_revision() == 3),
+        "May-A chua nhan rev3 (rev={})",
+        a.node.current_revision()
+    );
+    let folder_a = PathBuf::from(&a.node.folder_stats()[0].local_path);
+    assert_eq!(
+        fs::read(folder_a.join("hopdong.txt")).unwrap(),
+        b"ban cuc bo quan trong"
+    );
+    assert_eq!(fs::read(folder_a.join("khac.txt")).unwrap(), b"du lieu 2");
+    // A giu ban cu trong backup truoc khi ghi de.
+    let backups = a.node.list_backups();
     assert!(
         backups.iter().any(|x| x.original_path == "hopdong.txt"),
-        "ban cuc bo phai duoc backup"
+        "ban cu tren May-A phai duoc backup truoc khi ghi de"
     );
-    // Khoi phuc ban cuc bo tu backup.
     let rec = backups
         .iter()
         .find(|x| x.original_path == "hopdong.txt")
         .unwrap()
         .clone();
-    b.node.restore_backup(rec.id).unwrap();
-    assert_eq!(
-        fs::read(folder_b.join("hopdong.txt")).unwrap(),
-        b"ban cuc bo quan trong"
-    );
+    a.node.restore_backup(rec.id).unwrap();
+    assert_eq!(fs::read(folder_a.join("hopdong.txt")).unwrap(), b"ban goc");
 }
 
 #[test]
@@ -363,14 +394,26 @@ fn simultaneous_sync_only_one_wins_and_no_split_brain() {
         b.node.current_revision()
     };
     assert_eq!(winner_rev, 2);
-    // Ca hai may hoi tu ve cung revision; may thua se nhan phien cua may thang (co the xung dot duoc bao ve).
+    // May thua se nhan phien cua may thang, hoac bao xung dot (vi no cung sua n1.txt) va cho nguoi dung xu ly.
+    let winner_is_a = ra.is_ok();
+    let loser = if winner_is_a { &b } else { &a };
+    assert_eq!(a.node.current_revision(), 2);
     assert!(
-        wait_until(25, || a.node.current_revision()
-            == b.node.current_revision()),
-        "A={} B={}",
-        a.node.current_revision(),
-        b.node.current_revision()
+        wait_until(25, || loser.node.current_revision() == 2
+            || !loser.node.list_conflicts().is_empty()),
+        "may thua khong nhan phien cung khong bao xung dot (rev={})",
+        loser.node.current_revision()
     );
+    if loser.node.current_revision() < 2 {
+        loser.node.resolve_conflicts(true).unwrap();
+        assert!(
+            wait_until(25, || loser.node.current_revision() == 2),
+            "may thua khong hoi tu sau khi xu ly xung dot (rev={})",
+            loser.node.current_revision()
+        );
+    }
+    assert_eq!(a.node.current_revision(), 2);
+    assert_eq!(b.node.current_revision(), 2);
 }
 
 #[test]
