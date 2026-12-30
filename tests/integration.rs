@@ -545,9 +545,14 @@ fn group_name_and_git_lock_guard() {
     let a = new_node("Máy ở nhà");
     assert!(a.node.create_group("   ").is_err());
     a.node.create_group("   Nhóm Hưng Yên   ").unwrap();
-    assert_eq!(a.node.config_snapshot().group.unwrap().name, "Nhóm Hưng Yên");
+    assert_eq!(
+        a.node.config_snapshot().group.unwrap().name,
+        "Nhóm Hưng Yên"
+    );
     write(&a.data, "src/main.rs", b"test");
-    a.node.add_folder("Repo", &a.data.to_string_lossy(), vec![]).unwrap();
+    a.node
+        .add_folder("Repo", &a.data.to_string_lossy(), vec![])
+        .unwrap();
     a.node.sync_all(None, false).unwrap();
     write(&a.data, ".git/index.lock", b"locked");
     assert!(a.node.sync_all(None, false).is_err());
@@ -560,7 +565,9 @@ fn baseline_keeps_existing_local_file() {
     let (a, b, _) = setup_pair();
     write(&b.data, "Work/note.txt", b"local");
     write(&a.data, "note.txt", b"other");
-    a.node.add_folder("Work", &a.data.to_string_lossy(), vec![]).unwrap();
+    a.node
+        .add_folder("Work", &a.data.to_string_lossy(), vec![])
+        .unwrap();
     a.node.sync_all(None, false).unwrap();
     assert!(b.node.pull_once().is_err());
     assert_eq!(b.node.current_revision(), 0);
@@ -574,11 +581,36 @@ fn preserved_time_does_not_hide_changed_contents() {
     write(&a.data, "a.txt", b"123");
     let path = a.data.join("a.txt");
     let time = fs::metadata(&path).unwrap().modified().unwrap();
-    a.node.add_folder("Work", &a.data.to_string_lossy(), vec![]).unwrap();
+    a.node
+        .add_folder("Work", &a.data.to_string_lossy(), vec![])
+        .unwrap();
     a.node.sync_all(None, false).unwrap();
     write(&a.data, "a.txt", b"456");
-    fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(time).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
     a.node.sync_all(None, false).unwrap();
     assert_eq!(a.node.current_revision(), 2);
     assert!(a.node.sync_all(None, false).unwrap().session.is_none());
+}
+
+#[test]
+fn add_second_root_after_baseline_and_return_changes() {
+    let (a,b,_) = setup_pair();
+    write(&a.data,"one/a.txt",b"v1");
+    a.node.add_folder("One",&a.data.join("one").to_string_lossy(),vec![]).unwrap();
+    a.node.sync_all(None,false).unwrap();
+    assert!(wait_until(20,|| b.node.current_revision()==1));
+    write(&a.data,"two/b.txt",b"v1");
+    a.node.add_folder("Two",&a.data.join("two").to_string_lossy(),vec![]).unwrap();
+    a.node.sync_all(None,false).unwrap();
+    assert!(wait_until(20,|| b.node.current_revision()==2));
+    assert_eq!(fs::read(b.data.join("Two/b.txt")).unwrap(),b"v1");
+    write(&b.data,"Two/b.txt",b"v2");
+    b.node.sync_all(None,false).unwrap();
+    assert!(wait_until(20,|| a.node.current_revision()==3));
+    assert_eq!(fs::read(a.data.join("two/b.txt")).unwrap(),b"v2");
 }

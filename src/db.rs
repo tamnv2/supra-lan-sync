@@ -250,11 +250,7 @@ CREATE TABLE IF NOT EXISTS devices (
             "DELETE FROM local_scan WHERE folder_id=?1",
             params![folder_id],
         );
-        // Khong xoa file vat ly; xoa ban ghi manifest cua thu muc nay o moi revision de khong con duoc dong bo.
-        let _ = self.conn.execute(
-            "DELETE FROM manifests WHERE folder_id=?1",
-            params![folder_id],
-        );
+        // Published manifests are immutable.
         Ok(())
     }
 
@@ -952,6 +948,8 @@ CREATE TABLE IF NOT EXISTS devices (
     pub fn reset_group_data(&mut self) -> Result<(), String> {
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         for t in [
+            "folders",
+            "local_scan",
             "manifests",
             "manifest_meta",
             "sessions",
@@ -1170,17 +1168,32 @@ CREATE TABLE IF NOT EXISTS devices (
 
     /// Coordinator cap khoa tao phien moi. Tra ve (session_id, revision, token).
     pub fn reserve_revision(&self, info: &SessionInfo, peer_id: &str) -> Result<(), String> {
-        let granted = self.get_session(&info.session_id).ok_or("Phiên không tồn tại")?.info;
-        if granted.source_device != peer_id || info.source_device != peer_id
-            || granted.status != "granted" || granted.token != info.token
-            || granted.revision != info.revision || granted.base_revision != info.base_revision
+        let granted = self
+            .get_session(&info.session_id)
+            .ok_or("Phiên không tồn tại")?
+            .info;
+        if granted.source_device != peer_id
+            || info.source_device != peer_id
+            || granted.status != "granted"
+            || granted.token != info.token
+            || granted.revision != info.revision
+            || granted.base_revision != info.base_revision
             || self.current_revision() != info.base_revision
             || self.meta_get("active_session_id").as_deref() != Some(&info.session_id)
-            || self.meta_get("active_until").and_then(|v| v.parse::<i64>().ok()).unwrap_or_default() <= now_ms()
+            || self
+                .meta_get("active_until")
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or_default()
+                <= now_ms()
         {
             return Err("Khóa phiên không còn hợp lệ".into());
         }
-        self.conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('reserved_revision',?1)", params![info.revision.to_string()]).map_err(|e| e.to_string())?;
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES('reserved_revision',?1)",
+                params![info.revision.to_string()],
+            )
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -1205,7 +1218,11 @@ CREATE TABLE IF NOT EXISTS devices (
         let cur: u64 = get_meta(&tx, "current_revision")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
-        if get_meta(&tx, "reserved_revision").and_then(|v| v.parse::<u64>().ok()).unwrap_or_default() > cur {
+        if get_meta(&tx, "reserved_revision")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or_default()
+            > cur
+        {
             return Err("Đang chờ điều phối viên nhận phiên đã cấp".into());
         }
         let active = get_meta(&tx, "active_session_id");
@@ -1241,7 +1258,7 @@ CREATE TABLE IF NOT EXISTS devices (
         let new_rev = cur + 1;
         let session_id = crate::util::random_hex(12);
         let token = crate::util::random_hex(16);
-        let base = session_id.clone();
+        let base = base_revision.to_string();
         tx.execute("INSERT INTO meta(key,value) VALUES('active_session_id',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![session_id]).map_err(|e| e.to_string())?;
         tx.execute("INSERT INTO meta(key,value) VALUES('active_until',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![(now + lease_ms).to_string()]).map_err(|e| e.to_string())?;
         tx.execute("INSERT INTO meta(key,value) VALUES('active_token',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![token]).map_err(|e| e.to_string())?;

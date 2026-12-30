@@ -191,7 +191,11 @@ impl NodeInner {
                 "không có máy nào trong nhóm online",
             ));
         }
-        if let Some((_, _, peer)) = remotes.iter().find(|(_, _, p)| p.device_id == p.coordinator_id && !p.coordinator_id.is_empty() && (group.coordinator_id.is_empty() || group.coordinator_id == p.device_id)) {
+        if let Some((_, _, peer)) = remotes.iter().find(|(_, _, p)| {
+            p.device_id == p.coordinator_id
+                && !p.coordinator_id.is_empty()
+                && (group.coordinator_id.is_empty() || group.coordinator_id == p.device_id)
+        }) {
             if group.coordinator_id.is_empty() {
                 self.update_config(|cfg| {
                     if let Some(g) = cfg.group.as_mut() {
@@ -234,7 +238,7 @@ impl NodeInner {
                     for s in sessions {
                         if s.revision > local_rev
                             && s.revision <= target_rev
-                            && s.status == "published"
+                            && matches!(s.status.as_str(), "published" | "completed")
                             && s.group_id == group.group_id
                         {
                             needed.entry(s.revision).or_insert(s);
@@ -335,7 +339,11 @@ impl NodeInner {
         let mut out: Vec<(String, String, String)> = Vec::new();
         for folder in folders {
             let scan = self.scan_and_cache(folder, true)?;
-            let excluded = scan::ExclusionSet::new(&folder.exclusions, Some(&self.paths.root), Path::new(&folder.local_path));
+            let excluded = scan::ExclusionSet::new(
+                &folder.exclusions,
+                Some(&self.paths.root),
+                Path::new(&folder.local_path),
+            );
             let scan_map: HashMap<&str, &FileEntry> =
                 scan.entries.iter().map(|e| (e.path.as_str(), e)).collect();
             let mf_entries: Vec<&FileEntry> = manifest
@@ -411,7 +419,7 @@ impl NodeInner {
         let force = self
             .force_sessions
             .lock()
-            .map(|s| s.contains(&info.session_id))
+            .map(|mut s| s.remove(&info.session_id))
             .unwrap_or(false);
 
         // 1) Dung manifest moi tu manifest hien tai + changes
@@ -453,6 +461,14 @@ impl NodeInner {
         }
         // Kiem tra khong co duong dan tro ra ngoai / qua reparse point
         let mut folders: Vec<Folder> = Vec::new();
+        let missing = affected.iter().any(|id| self.db.lock().unwrap().get_folder(id).is_none());
+        if missing {
+            let remote = providers.iter().filter(|(_, _, rev)| *rev >= info.revision)
+                .filter_map(|(ip, port, _)| self.peer_info_at(ip, *port).ok())
+                .find(|p| affected.iter().all(|id| p.folders.iter().any(|f| &f.folder_id == id)))
+                .ok_or("Chưa nhận được ánh xạ thư mục của phiên")?;
+            self.map_missing(&affected, &remote.folders)?;
+        }
         for fid in &affected {
             let Some(f) = self.db.lock().unwrap().get_folder(fid) else {
                 return Err(format!(
@@ -487,7 +503,11 @@ impl NodeInner {
             let Some(f) = folders.iter().find(|f| f.folder_id == ch.folder_id) else {
                 continue;
             };
-            let excluded = scan::ExclusionSet::new(&f.exclusions, Some(&self.paths.root), Path::new(&f.local_path));
+            let excluded = scan::ExclusionSet::new(
+                &f.exclusions,
+                Some(&self.paths.root),
+                Path::new(&f.local_path),
+            );
             if excluded.is_excluded(&ch.path, false) {
                 return Err(format!("Đường dẫn bị loại trừ trên máy này: {}", ch.path));
             }
@@ -497,7 +517,8 @@ impl NodeInner {
 
         // 2) Kiem tra xung dot (tru khi nguoi dung da chon nhan ban nhom)
         if !force {
-            let conflicts = self.detect_conflicts(&folders, local_rev)?;
+            let monitored: Vec<_> = self.db.lock().unwrap().list_folders().into_iter().filter(|f| f.enabled).collect();
+            let conflicts = self.detect_conflicts(&monitored, local_rev)?;
             if !conflicts.is_empty() {
                 let n = conflicts.len();
                 {
@@ -600,7 +621,10 @@ impl NodeInner {
             st.current_session = Some(info.session_id.clone());
             st.started_at = Some(now_ms());
         });
-        let previous: HashMap<_, _> = old_entries.iter().map(|e| ((&e.folder_id, &e.path), e)).collect();
+        let previous: HashMap<_, _> = old_entries
+            .iter()
+            .map(|e| ((&e.folder_id, &e.path), e))
+            .collect();
         let order = sort_changes(&detail.changes);
         let device_id = cfg.device_id.clone();
         let apply_result: Result<(), String> = (|| {
@@ -615,7 +639,9 @@ impl NodeInner {
                     util::ensure_no_reparse_ancestors(root, &ch.path)?;
                     if !force {
                         let valid = match previous.get(&(&ch.folder_id, &ch.path)) {
-                            Some(e) if e.kind == EntryKind::File => file_matches_hash(&target, &e.hash),
+                            Some(e) if e.kind == EntryKind::File => {
+                                file_matches_hash(&target, &e.hash)
+                            }
                             Some(_) => target.is_dir(),
                             None => !target.try_exists().map_err(|e| e.to_string())?,
                         };
@@ -890,12 +916,8 @@ impl NodeInner {
             ));
         }
         // 5) Commit revision
-        if let Err(e) =
-            self.db
-                .lock()
-                .unwrap()
-                .commit_applied_revision(&detail, &new_entries, &device_id)
-        {
+        let commit = self.db.lock().unwrap().commit_applied_revision(&detail, &new_entries, &device_id);
+        if let Err(e) = commit {
             self.rollback_undo(undo);
             let _ = self
                 .db
@@ -1170,6 +1192,67 @@ impl NodeInner {
         Ok((entries, folders, digest))
     }
 
+    fn map_missing(&self, folder_ids: &BTreeSet<String>, folders_meta: &[FolderInfo]) -> Result<(), String> {
+        let cfg = self.config_snapshot();
+        let join_root = cfg
+            .join_root
+            .clone()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| util::documents_dir().join("SupraLANSync"));
+        for fid in folder_ids {
+            if fid.len() != 16 || !fid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Mã thư mục không hợp lệ".into());
+            }
+            if self.db.lock().unwrap().get_folder(fid).is_some() {
+                continue;
+            }
+            let meta = folders_meta.iter().find(|f| &f.folder_id == fid);
+            let name = meta
+                .map(|f| f.name.clone())
+                .unwrap_or_else(|| format!("Thư mục {}", fid.chars().take(6).collect::<String>()));
+            let base_name = util::sanitize_name(&name);
+            util::validate_rel_path(&base_name)?;
+            crate::sync::validate_sync_root(&join_root)?;
+            let mut dir_path = join_root.join(&base_name);
+            let mut n = 1;
+            loop {
+                let known = self.db.lock().unwrap().list_folders();
+                if known.iter().any(|f| {
+                    crate::db::folders_overlap(&f.local_path, &join_root.to_string_lossy())
+                        && Path::new(&f.local_path).components().count()
+                            <= join_root.components().count()
+                }) {
+                    return Err("Thư mục nhận nằm trong một thư mục đã đồng bộ".into());
+                }
+                let exists = known.iter().any(|f| {
+                    crate::db::folders_overlap(&f.local_path, &dir_path.to_string_lossy())
+                });
+                if !exists {
+                    break;
+                }
+                n += 1;
+                dir_path = join_root.join(format!("{base_name}-{n}"));
+            }
+            util::ensure_no_reparse_ancestors(
+                &join_root,
+                &dir_path.file_name().unwrap().to_string_lossy(),
+            )?;
+            fs::create_dir_all(&dir_path)
+                .map_err(|e| format!("không tạo được thư mục nền {}: {e}", dir_path.display()))?;
+            self.db.lock().unwrap().add_folder(
+                fid,
+                &name,
+                &dir_path.to_string_lossy(),
+                meta.map(|m| m.exclusions.as_slice()).unwrap_or_default(),
+            )?;
+            self.push_event(
+                "INFO",
+                &format!("Đã tạo ánh xạ thư mục '{}' → {}", name, dir_path.display()),
+            );
+        }
+        Ok(())
+    }
+
     fn baseline_core(
         &self,
         target_rev: u64,
@@ -1217,50 +1300,7 @@ impl NodeInner {
         for f in &folders_meta {
             folder_ids.insert(f.folder_id.clone());
         }
-        let cfg = self.config_snapshot();
-        let join_root = cfg
-            .join_root
-            .clone()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| util::documents_dir().join("SupraLANSync"));
-        for fid in &folder_ids {
-            if fid.len() != 16 || !fid.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Mã thư mục không hợp lệ".into()); }
-            if self.db.lock().unwrap().get_folder(fid).is_some() {
-                continue;
-            }
-            let meta = folders_meta.iter().find(|f| &f.folder_id == fid);
-            let name = meta
-                .map(|f| f.name.clone())
-                .unwrap_or_else(|| format!("Thư mục {}", fid.chars().take(6).collect::<String>()));
-            let base_name = util::sanitize_name(&name);
-            util::validate_rel_path(&base_name)?;
-            crate::sync::validate_sync_root(&join_root)?;
-            let mut dir_path = join_root.join(&base_name);
-            let mut n = 1;
-            loop {
-                let known = self.db.lock().unwrap().list_folders();
-                if known.iter().any(|f| crate::db::folders_overlap(&f.local_path, &join_root.to_string_lossy()) && Path::new(&f.local_path).components().count() <= join_root.components().count()) {
-                    return Err("Thư mục nhận nằm trong một thư mục đã đồng bộ".into());
-                }
-                let exists = known.iter().any(|f| crate::db::folders_overlap(&f.local_path, &dir_path.to_string_lossy()));
-                if !exists {
-                    break;
-                }
-                n += 1;
-                dir_path = join_root.join(format!("{base_name}-{n}"));
-            }
-            util::ensure_no_reparse_ancestors(&join_root, &dir_path.file_name().unwrap().to_string_lossy())?;
-            fs::create_dir_all(&dir_path)
-                .map_err(|e| format!("không tạo được thư mục nền {}: {e}", dir_path.display()))?;
-            self.db
-                .lock()
-                .unwrap()
-                .add_folder(fid, &name, &dir_path.to_string_lossy(), meta.map(|m| m.exclusions.as_slice()).unwrap_or_default())?;
-            self.push_event(
-                "INFO",
-                &format!("Đã tạo ánh xạ thư mục '{}' → {}", name, dir_path.display()),
-            );
-        }
+        self.map_missing(&folder_ids, &folders_meta)?;
         let relevant: Vec<Folder> = self
             .db
             .lock()
@@ -1285,9 +1325,16 @@ impl NodeInner {
                 self.db.lock().unwrap().load_scan(&f.folder_id),
             );
         }
-        let expected: HashMap<_, _> = entries.iter().map(|e| ((&e.folder_id, &e.path), e)).collect();
+        let expected: HashMap<_, _> = entries
+            .iter()
+            .map(|e| ((&e.folder_id, &e.path), e))
+            .collect();
         for f in &relevant {
-            let excluded = scan::ExclusionSet::new(&f.exclusions, Some(&self.paths.root), Path::new(&f.local_path));
+            let excluded = scan::ExclusionSet::new(
+                &f.exclusions,
+                Some(&self.paths.root),
+                Path::new(&f.local_path),
+            );
             for e in entries.iter().filter(|e| e.folder_id == f.folder_id) {
                 util::validate_rel_path(&e.path)?;
                 if excluded.is_excluded(&e.path, e.kind == EntryKind::Dir) {
@@ -1295,8 +1342,13 @@ impl NodeInner {
                 }
             }
             for (path, row) in &scan_cache[&f.folder_id] {
-                if !expected.get(&(&f.folder_id, path)).is_some_and(|e| e.kind == row.kind && e.hash == row.hash && e.size == row.size) {
-                    return Err(format!("Xung đột dữ liệu nền: {path}. Giữ nguyên dữ liệu cục bộ."));
+                if !expected
+                    .get(&(&f.folder_id, path))
+                    .is_some_and(|e| e.kind == row.kind && e.hash == row.hash && e.size == row.size)
+                {
+                    return Err(format!(
+                        "Xung đột dữ liệu nền: {path}. Giữ nguyên dữ liệu cục bộ."
+                    ));
                 }
             }
         }
@@ -1310,7 +1362,7 @@ impl NodeInner {
                 .map(|r| r.hash == e.hash && r.size == e.size)
                 .unwrap_or(false);
             if !same {
-                total_bytes += e.size;
+                total_bytes = total_bytes.checked_add(e.size).ok_or("Dung lượng không hợp lệ")?;
             }
         }
         self.set_status(|st| {
@@ -1325,7 +1377,7 @@ impl NodeInner {
         let mut files_done = 0u64;
         let mut bytes_done = 0u64;
         let started = Instant::now();
-        
+
         // Tao thu muc truoc
         for e in entries.iter().filter(|e| e.kind == EntryKind::Dir) {
             let Some(f) = relevant.iter().find(|f| f.folder_id == e.folder_id) else {
@@ -1369,7 +1421,14 @@ impl NodeInner {
                 return Err(format!("Xung đột dữ liệu nền: {}", target.display()));
             }
             let jid = self.db.lock().unwrap().add_journal(
-                &session_id, "upsert", &f.folder_id, &e.path, None, &e.hash, false, "pending",
+                &session_id,
+                "upsert",
+                &f.folder_id,
+                &e.path,
+                None,
+                &e.hash,
+                false,
+                "pending",
             )?;
             let staging = self.paths.staging_dir.join(format!("{}.part", e.hash));
             {
@@ -1517,7 +1576,11 @@ impl NodeInner {
         let expires_at = now_ms() + (cfg.settings.backup_days as i64) * 24 * 3600 * 1000;
         // Sao luu noi dung hien tai (neu co) truoc khi khoi phuc
         if target.is_file() {
-            let pre_sid = "restore-pre";
+            let current_size = target.metadata().map_err(|e| e.to_string())?.len();
+            if self.total_backup_bytes().saturating_add(current_size) > cfg.settings.backup_max_mb.saturating_mul(1024 * 1024) {
+                return Err("Kho sao lưu không đủ chỗ để bảo vệ file hiện tại".into());
+            }
+            let pre_sid = &format!("restore-{}", util::random_hex(12));
             let (brel, size) = backup::move_to_backup(
                 &self.paths.backups_dir,
                 pre_sid,
@@ -1570,34 +1633,10 @@ impl NodeInner {
                 }
             }
         }
-        // Gioi han tong dung luong: xoa ban cu nhat truoc
-        let max_bytes = self
-            .config_snapshot()
-            .settings
-            .backup_max_mb
-            .saturating_mul(1024 * 1024);
-        let mut total = self.db.lock().unwrap().total_backup_bytes();
-        if total > max_bytes {
-            let mut oldest = self.db.lock().unwrap().list_backups();
-            oldest.sort_by_key(|b| b.id);
-            for b in oldest {
-                if total <= max_bytes {
-                    break;
-                }
-                if in_journal.contains(&b.backup_rel) || b.id == 0 {
-                    continue;
-                }
-                if backup::remove_backup_file(&self.paths.backups_dir, &b.backup_rel).is_ok() {
-                    self.db.lock().unwrap().delete_backup(b.id);
-                    total = total.saturating_sub(b.size);
-                    removed += 1;
-                }
-            }
-        }
         if removed > 0 {
             self.push_event(
                 "INFO",
-                &format!("Đã dọn {} bản backup hết hạn/vượt giới hạn", removed),
+                &format!("Đã dọn {} bản backup hết hạn", removed),
             );
         }
         Ok(removed)

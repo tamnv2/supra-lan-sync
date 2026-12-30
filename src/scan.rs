@@ -85,7 +85,9 @@ impl ExclusionSet {
             }
         }
         if self.set.is_match(&normalized)
-            || normalized.match_indices('/').any(|(i, _)| self.set.is_match(&normalized[..i]))
+            || normalized
+                .match_indices('/')
+                .any(|(i, _)| self.set.is_match(&normalized[..i]))
         {
             return true;
         }
@@ -297,7 +299,10 @@ pub fn scan_folder(
                 return Err("da huy quet".into());
             }
             let ent = ent.map_err(|e| format!("Không đọc được mục thư mục: {e}"))?;
-            let name_str = ent.file_name().into_string().map_err(|_| "Tên file không hợp lệ")?;
+            let name_str = ent
+                .file_name()
+                .into_string()
+                .map_err(|_| "Tên file không hợp lệ")?;
             let rel = if dir_rel.is_empty() {
                 name_str.clone()
             } else {
@@ -317,8 +322,20 @@ pub fn scan_folder(
             if (lower == ".git" || lower.ends_with("/.git")) && md.is_file() {
                 return Err(format!("Cần kiểm tra ánh xạ worktree/submodule: {rel}"));
             }
-            if lower.split('/').any(|p| p == ".git") && (lower.ends_with(".lock")
-                || matches!(name_str.as_str(), "MERGE_HEAD" | "REBASE_HEAD" | "rebase-apply" | "rebase-merge" | "gc.pid" | "CHERRY_PICK_HEAD" | "worktrees" | "alternates")) {
+            if lower.split('/').any(|p| p == ".git")
+                && (lower.ends_with(".lock")
+                    || matches!(
+                        name_str.as_str(),
+                        "MERGE_HEAD"
+                            | "REBASE_HEAD"
+                            | "rebase-apply"
+                            | "rebase-merge"
+                            | "gc.pid"
+                            | "CHERRY_PICK_HEAD"
+                            | "worktrees"
+                            | "alternates"
+                    ))
+            {
                 return Err(format!("Git đang bận hoặc có dữ liệu liên kết: {rel}"));
             }
             if is_dir {
@@ -362,7 +379,11 @@ pub fn scan_folder(
                 } else {
                     let (size, hash) = hash_file(&ent.path(), buf_size)?;
                     let after = std::fs::symlink_metadata(ent.path()).map_err(|e| e.to_string())?;
-                    if size != md.len() || size != after.len() || md.modified().ok() != after.modified().ok() || is_reparse_meta(&after) {
+                    if size != md.len()
+                        || size != after.len()
+                        || md.modified().ok() != after.modified().ok()
+                        || is_reparse_meta(&after)
+                    {
                         return Err(format!("File thay đổi trong lúc quét: {rel}"));
                     }
                     result.hashed_files += 1;

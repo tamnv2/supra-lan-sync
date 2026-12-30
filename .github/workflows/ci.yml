@@ -77,6 +77,10 @@ jobs:
       - name: Build debug (Windows native GUI + CLI)
         run: cargo build --locked
 
+      - name: Windows UI smoke test
+        timeout-minutes: 2
+        run: ./scripts/windows-smoke.ps1 -Exe ./target/debug/SupraLANSync.exe
+
       - name: Standalone benchmark harness (small fixture 8 MB)
         shell: pwsh
         run: |
@@ -86,6 +90,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Security / dependency audit (advisory, non-blocking)
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         continue-on-error: true
         run: |

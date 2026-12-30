@@ -66,7 +66,10 @@ struct LockRespData {
 }
 
 pub(crate) fn validate_sync_root(p: &Path) -> Result<(), String> {
-    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) || p.ancestors().any(util::is_reparse) {
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+        || p.ancestors().any(util::is_reparse)
+    {
         return Err("Đường dẫn chứa liên kết hoặc thư mục cha".into());
     }
     if !p.is_absolute() {
@@ -112,7 +115,10 @@ pub(crate) fn validate_sync_root(p: &Path) -> Result<(), String> {
     for f in &forbidden {
         let f_n = norm(f);
         let is_profile = std::env::var("USERPROFILE").is_ok_and(|v| norm(&v) == f_n);
-        if (!is_profile && !f_n.ends_with("\\appdata") && local_n.starts_with(&format!("{f_n}\\"))) || local_n == f_n || f_n.starts_with(&format!("{local_n}\\")) {
+        if (!is_profile && !f_n.ends_with("\\appdata") && local_n.starts_with(&format!("{f_n}\\")))
+            || local_n == f_n
+            || f_n.starts_with(&format!("{local_n}\\"))
+        {
             return Err(format!(
                 "không được đồng bộ thư mục hệ thống hoặc thư mục hồ sơ người dùng: {f}"
             ));
@@ -802,13 +808,22 @@ impl NodeInner {
         };
 
         if grant.coordinator_id != cfg.device_id {
-            let (ip, port) = self.find_peer_addr(&grant.coordinator_id).ok_or("Mất kết nối điều phối viên")?;
+            let (ip, port) = self
+                .find_peer_addr(&grant.coordinator_id)
+                .ok_or("Mất kết nối điều phối viên")?;
             let mut c = self.connect_addr(&ip, port)?;
-            if !matches!(c.request(Control::ReserveRevision { info: info.clone() })?, Control::Pong) {
+            if !matches!(
+                c.request(Control::ReserveRevision { info: info.clone() })?,
+                Control::Pong
+            ) {
                 return Err("Điều phối viên chưa xác nhận phiên".into());
             }
         }
-        let commit = self.db.lock().unwrap().commit_new_revision(&info, &new_entries, &changes);
+        let commit = self
+            .db
+            .lock()
+            .unwrap()
+            .commit_new_revision(&info, &new_entries, &changes);
         if let Err(e) = commit {
             self.cancel_lock(&grant.session_id);
             return Err(format!("không ghi nhận được phiên đồng bộ: {e}"));
@@ -941,26 +956,58 @@ impl NodeInner {
             });
         }
         for (ip, port) in self.candidate_addrs() {
-            let Ok(info) = self.peer_info_at(&ip, port) else { continue };
-            if info.device_id != info.coordinator_id || info.coordinator_id.is_empty()
-                || (!group.coordinator_id.is_empty() && group.coordinator_id != info.coordinator_id) {
+            let Ok(info) = self.peer_info_at(&ip, port) else {
+                continue;
+            };
+            if info.device_id != info.coordinator_id
+                || info.coordinator_id.is_empty()
+                || (!group.coordinator_id.is_empty() && group.coordinator_id != info.coordinator_id)
+            {
                 continue;
             }
-            if info.revision != base_rev || info.manifest_digest != self.db.lock().unwrap().manifest_digest() {
+            if info.revision != base_rev
+                || info.manifest_digest != self.db.lock().unwrap().manifest_digest()
+            {
                 return Err("Máy chưa có đúng phiên bản của điều phối viên".into());
             }
-            self.record_peer_seen(&info.device_id, &info.device_name, &info.app_version, info.revision, &ip, port, false);
+            self.record_peer_seen(
+                &info.device_id,
+                &info.device_name,
+                &info.app_version,
+                info.revision,
+                &ip,
+                port,
+                false,
+            );
             self.update_config(|c| {
                 if let Some(g) = c.group.as_mut() {
                     g.coordinator_id = info.coordinator_id.clone();
                     g.coordinator_epoch = info.coordinator_epoch;
                 }
             })?;
-            let resp = self.send_lock_request(&ip, port, &self_id, base_rev, false, info.coordinator_epoch)?;
-            if !resp.granted || resp.coordinator_id != info.device_id || resp.revision != base_rev + 1 {
-                return Err(resp.error.unwrap_or_else(|| "Điều phối viên từ chối cấp khóa".into()));
+            let resp = self.send_lock_request(
+                &ip,
+                port,
+                &self_id,
+                base_rev,
+                false,
+                info.coordinator_epoch,
+            )?;
+            if !resp.granted
+                || resp.coordinator_id != info.device_id
+                || resp.revision != base_rev + 1
+            {
+                return Err(resp
+                    .error
+                    .unwrap_or_else(|| "Điều phối viên từ chối cấp khóa".into()));
             }
-            return Ok(LockGrant { session_id: resp.session_id, revision: resp.revision, token: resp.token, coordinator_id: resp.coordinator_id, epoch: resp.epoch });
+            return Ok(LockGrant {
+                session_id: resp.session_id,
+                revision: resp.revision,
+                token: resp.token,
+                coordinator_id: resp.coordinator_id,
+                epoch: resp.epoch,
+            });
         }
         Err("Cần máy điều phối trực tuyến để phát hành phiên mới. Hãy cập nhật tất cả máy.".into())
     }

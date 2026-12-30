@@ -167,8 +167,11 @@ impl NodeInner {
 
     pub fn update_config<F: FnOnce(&mut AppConfig)>(&self, f: F) -> Result<(), String> {
         let mut cfg = self.config.write().unwrap();
-        f(&mut cfg);
-        self.paths.save_config(&cfg)
+        let mut next = cfg.clone();
+        f(&mut next);
+        self.paths.save_config(&next)?;
+        *cfg = next;
+        Ok(())
     }
 
     pub fn group_key_copy(&self) -> Option<[u8; 32]> {
@@ -794,8 +797,16 @@ impl NodeInner {
             manifest_digest: db.manifest_digest(),
             active_session: active,
             folders,
-            coordinator_id: cfg.group.as_ref().map(|g| g.coordinator_id.clone()).unwrap_or_default(),
-            coordinator_epoch: cfg.group.as_ref().map(|g| g.coordinator_epoch).unwrap_or_default(),
+            coordinator_id: cfg
+                .group
+                .as_ref()
+                .map(|g| g.coordinator_id.clone())
+                .unwrap_or_default(),
+            coordinator_epoch: cfg
+                .group
+                .as_ref()
+                .map(|g| g.coordinator_epoch)
+                .unwrap_or_default(),
             group_name: cfg
                 .group
                 .as_ref()
@@ -873,7 +884,10 @@ impl NodeInner {
             Control::ReserveRevision { info } => {
                 let cfg = self.config_snapshot();
                 let group = cfg.group.ok_or("Chưa tham gia nhóm")?;
-                if group.coordinator_id != cfg.device_id || group.group_id != info.group_id || group.coordinator_epoch != info.coordinator_epoch {
+                if group.coordinator_id != cfg.device_id
+                    || group.group_id != info.group_id
+                    || group.coordinator_epoch != info.coordinator_epoch
+                {
                     return Err("Sai điều phối viên".into());
                 }
                 self.db.lock().unwrap().reserve_revision(&info, peer_id)?;

@@ -254,6 +254,7 @@ fn refresh_gui(g: &mut GuiState) {
     let hwnd = g.hwnd as HWND;
     unsafe {
         let joined = node.config_snapshot().group.is_some();
+        let folders = node.folder_stats();
         let busy = node.status_snapshot().syncing;
         for (id, enabled) in [
             (ID_CREATE_GROUP, !joined),
@@ -262,7 +263,7 @@ fn refresh_gui(g: &mut GuiState) {
             (ID_LEAVE, joined),
             (
                 ID_SYNC,
-                joined && node.folder_stats().iter().any(|f| f.enabled),
+                joined && folders.iter().any(|f| f.enabled),
             ),
         ] {
             EnableWindow(GetDlgItem(hwnd, id as i32), i32::from(enabled && !busy));
@@ -322,7 +323,6 @@ fn refresh_gui(g: &mut GuiState) {
         }
 
         // Thu muc
-        let folders = node.folder_stats();
         let f_sig: String = folders
             .iter()
             .map(|f| {
@@ -623,6 +623,29 @@ unsafe extern "system" fn form_proc(
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe fn edit_folder(hwnd: HWND) {
+    let Some(node) = with_gui(|g| g.node.clone()) else { return };
+    if node.status_snapshot().syncing {
+        return;
+    }
+    let index = SendMessageW(GetDlgItem(hwnd, ID_FOLDERS as i32), LB_GETCURSEL, 0, 0) as usize;
+    let folders = node.db.lock().unwrap().list_folders();
+    let Some(f) = folders.get(index) else { return };
+    let Some(v) = prompt_form(hwnd, "Cấu hình thư mục", &[
+        ("Tên hiển thị", &f.name, false),
+        ("Loại trừ, phân cách bằng dấu chấm phẩy", &f.exclusions.join("; "), false),
+        ("Đồng bộ (1 = bật, 0 = tạm dừng)", if f.enabled {"1"} else {"0"}, false),
+    ]) else {return};
+    if !matches!(v[2].trim(), "0" | "1") {
+        msg_box(hwnd,"Chọn 0 hoặc 1.",APP_NAME,MB_OK | MB_ICONWARNING);
+        return;
+    }
+    let exclusions = v[1].split(';').map(str::to_owned).collect();
+    if let Err(e) = node.update_folder(&f.folder_id, &v[0], &f.local_path, exclusions, v[2].trim() == "1") {
+        msg_box(hwnd,&e,APP_NAME,MB_OK | MB_ICONERROR);
     }
 }
 
@@ -956,8 +979,10 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 );
                 return;
             }
-            let _ = apply_autostart(autostart);
             let mut notes = Vec::new();
+            if let Err(e) = apply_autostart(autostart) {
+                notes.push(format!("Không cập nhật được khởi động cùng Windows: {e}"));
+            }
             if mode_changed {
                 notes.push(format!(
                     "Đã áp dụng preset hiệu năng '{}' ({} tác vụ, buffer {} KB).",
@@ -1264,6 +1289,10 @@ unsafe extern "system" fn main_proc(
     match msg {
         WM_COMMAND => {
             // Do not reacquire GUI mutex on EN_CHANGE from log refresh.
+            if loword(wparam) == ID_FOLDERS && wparam >> 16 == 2 {
+                edit_folder(hwnd);
+                return 0;
+            }
             if wparam >> 16 != 0 || loword(wparam) == ID_LOG_EDIT {
                 return 0;
             }
@@ -1307,7 +1336,7 @@ unsafe extern "system" fn main_proc(
             GetStockObject(DC_BRUSH) as isize
         }
         WM_TIMER => {
-            if wparam == TIMER_ID {
+            if wparam == TIMER_ID && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 {
                 let _ = with_gui(|g| refresh_gui(g));
             }
             0
@@ -1476,7 +1505,7 @@ fn create_children(hwnd: HWND) -> Result<(), String> {
         for (id, title) in [
             (1200, "Supra LAN Sync"),
             (1201, "Thiết bị trong nhóm"),
-            (1202, "Thư mục trên máy"),
+            (1202, "Thư mục · nhấp đúp để sửa"),
             (1203, "Xung đột"),
             (1204, "Nhật ký hoạt động"),
             (ID_STATUS, ""),
@@ -1492,7 +1521,7 @@ fn create_children(hwnd: HWND) -> Result<(), String> {
             add(
                 "LISTBOX",
                 "",
-                WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT as u32,
+                WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT as u32 | LBS_NOTIFY as u32,
                 id,
             )?;
             SendMessageW(GetDlgItem(hwnd, id as i32), LB_SETHORIZONTALEXTENT, 1300, 0);
