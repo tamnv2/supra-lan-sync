@@ -67,7 +67,7 @@ impl ExclusionSet {
         let normalized = rel.replace('\\', "/");
         for part in normalized.split('/') {
             let lower = part.to_ascii_lowercase();
-            if lower == ".supra-lan-sync"
+            if matches!(lower.as_str(), ".git-credentials" | ".env" | ".npmrc" | ".pypirc" | "id_rsa" | "id_ed25519" | "id_ecdsa" | ".ssh") || (lower.starts_with(".env.") && lower != ".env.example") || lower == ".supra-lan-sync"
                 || lower == "$recycle.bin"
                 || lower == "system volume information"
                 || lower.starts_with(".sls-tmp-")
@@ -220,24 +220,49 @@ fn change_key(path: &Path) -> Option<String> {
     use windows_sys::Win32::System::Ioctl::FSCTL_READ_FILE_USN_DATA;
     use windows_sys::Win32::System::IO::DeviceIoControl;
 
-    let file = File::options().read(true).share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path).ok()?;
+    let file = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
     let handle = file.as_raw_handle();
     let mut buf = [0u8; 4096];
     let mut n = 0;
     // No volume handle, no journal creation. Only consume the documented V2 record.
     unsafe {
         let mut basic: FILE_BASIC_INFO = std::mem::zeroed();
-        if GetFileInformationByHandleEx(handle, FileBasicInfo, (&mut basic as *mut FILE_BASIC_INFO).cast(), std::mem::size_of::<FILE_BASIC_INFO>() as u32) == 0 || basic.ChangeTime == 0 {
+        if GetFileInformationByHandleEx(
+            handle,
+            FileBasicInfo,
+            (&mut basic as *mut FILE_BASIC_INFO).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        ) == 0
+            || basic.ChangeTime == 0
+        {
             return None;
         }
-        if DeviceIoControl(handle, FSCTL_READ_FILE_USN_DATA, std::ptr::null(), 0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n, std::ptr::null_mut()) == 0 || n < 60 || buf[4..6] != [2,0] {
+        if DeviceIoControl(
+            handle,
+            FSCTL_READ_FILE_USN_DATA,
+            std::ptr::null(),
+            0,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            &mut n,
+            std::ptr::null_mut(),
+        ) == 0
+            || n < 60
+            || buf[4..6] != [2, 0]
+        {
             return None;
         }
         let id = u64::from_le_bytes(buf[8..16].try_into().ok()?);
         let usn = i64::from_le_bytes(buf[24..32].try_into().ok()?);
-        if usn <= 0 || id == 0 {return None;}
-        Some(format!("v2:{id}:{usn}:{}",basic.ChangeTime))
+        if usn <= 0 || id == 0 {
+            return None;
+        }
+        Some(format!("v2:{id}:{usn}:{}", basic.ChangeTime))
     }
 }
 
@@ -379,6 +404,16 @@ pub fn scan_folder(
                 result.entries.push(entry);
                 stack.push((ent.path(), rel));
             } else if md.is_file() {
+                if lower == ".git/config" || lower.ends_with("/.git/config") {
+                    if md.len() > 1024 * 1024 {return Err(format!("Cần kiểm tra cấu hình Git: {rel}"));}
+                    let config = std::fs::read_to_string(ent.path()).map_err(|e| format!("{rel}: {e}"))?;
+                    if config.lines().any(|line| {
+                        let line = line.trim().to_ascii_lowercase();
+                        line.starts_with("extraheader") || line.starts_with("worktree =") || line.split_once("://").is_some_and(|(_, rest)| rest.split('/').next().is_some_and(|host| host.contains('@')))
+                    }) {
+                        return Err(format!("Cấu hình Git có thông tin xác thực hoặc đường dẫn riêng. Kiểm tra hoặc loại trừ {rel}"));
+                    }
+                }
                 if is_secret_like(&name_str) {
                     push_warning(
                         &mut result,
@@ -388,7 +423,8 @@ pub fn scan_folder(
                 }
                 let mi = meta_info(&md, &ent.path());
                 let cached = cache.get(&rel);
-                let reuse = !full_verify && !mi.file_id.is_empty()
+                let reuse = !full_verify
+                    && !mi.file_id.is_empty()
                     && cached
                         .map(|c| {
                             c.kind == EntryKind::File
@@ -411,7 +447,8 @@ pub fn scan_folder(
                     if size != md.len()
                         || size != after.len()
                         || md.modified().ok() != after.modified().ok()
-                        || is_reparse_meta(&after) || mi.file_id != meta_info(&after, &ent.path()).file_id
+                        || is_reparse_meta(&after)
+                        || mi.file_id != meta_info(&after, &ent.path()).file_id
                     {
                         return Err(format!("File thay đổi trong lúc quét: {rel}"));
                     }
@@ -482,6 +519,9 @@ mod tests {
             None,
             Path::new("C:\\x"),
         );
+        assert!(set.is_excluded("repo/.git-credentials", false));
+        assert!(set.is_excluded("repo/.env.local", false));
+        assert!(!set.is_excluded("repo/.env.example", false));
         assert!(set.is_excluded("target", true));
         assert!(set.is_excluded("proj/target/debug/a.o", false));
         assert!(set.is_excluded("a/b/app.log", false));

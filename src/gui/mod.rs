@@ -217,20 +217,15 @@ fn status_detail(st: &RuntimeStatus) -> String {
     parts.join("  •  ")
 }
 
-fn group_text(node: &Node) -> String {
+fn group_text(node: &Node, folders: &[FolderStats]) -> String {
     let cfg = node.config_snapshot();
     match &cfg.group {
         Some(g) => format!(
-            "Nhóm: {}  •  Máy này: {}  •  Điều phối: {}  •  {} thư mục  •  {} thiết bị",
+            "{}  •  {}  •  {} thư mục  •  {}",
             g.name,
             cfg.device_name,
-            if g.coordinator_id == cfg.device_id {
-                "máy này".to_string()
-            } else {
-                g.coordinator_id.clone()
-            },
-            node.folder_stats().len(),
-            node.list_devices().len()
+            folders.len(),
+            util::format_bytes(folders.iter().map(|f| f.indexed_bytes).sum())
         ),
         None => format!("Chưa tham gia nhóm nào  •  Máy này: {}", cfg.device_name),
     }
@@ -274,7 +269,7 @@ fn refresh_gui(g: &mut GuiState) {
         set_text(g.h_status as HWND, &heading);
         let st = node.status_snapshot();
         set_text(g.h_progress as HWND, &status_detail(&st));
-        set_text(g.h_group as HWND, &group_text(&node));
+        set_text(g.h_group as HWND, &group_text(&node, &folders));
 
         // Thiet bi
         let devices = node.list_devices();
@@ -300,15 +295,16 @@ fn refresh_gui(g: &mut GuiState) {
                     ""
                 };
                 let line = format!(
-                    "{} {} [{}] {}:{}  rev {}  {}  — {}",
+                    "  {} {}{}   ·   {}   ·   v{}   ·   R{}   ·   {}:{}   [{}]",
                     if *online { "●" } else { "○" },
                     p.name,
-                    p.device_id,
+                    this,
+                    status,
+                    p.app_version,
+                    p.revision,
                     p.ip,
                     p.tcp_port,
-                    p.revision,
-                    this,
-                    status
+                    p.device_id
                 );
                 let w = wide(&line);
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
@@ -806,7 +802,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                     ("Tên thư mục (hiển thị):", "Tài liệu", false),
                     ("Đường dẫn đầy đủ trên máy này:", "", false),
                     (
-                        "Loại trừ (glob, cách nhau bởi dấu ; — tuỳ chọn):",
+                        "Loại trừ (dấu ;) • Tự bỏ qua .env, .ssh và .git-credentials",
                         "",
                         false,
                     ),

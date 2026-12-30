@@ -492,7 +492,10 @@ impl NodeInner {
             buf_size,
         )?;
         if cache.len() != res.rows.len() || res.rows.iter().any(|r| cache.get(&r.path) != Some(r)) {
-            self.db.lock().unwrap().save_scan(&folder.folder_id, &res.rows)?;
+            self.db
+                .lock()
+                .unwrap()
+                .save_scan(&folder.folder_id, &res.rows)?;
         }
         Ok(res)
     }
@@ -1135,6 +1138,9 @@ impl NodeInner {
             return fail(ch, id, "đường dẫn đi qua symlink/junction".into());
         }
         let root = Path::new(&folder.local_path);
+        if !folder.enabled || ExclusionSet::new(&folder.exclusions, Some(&self.paths.root), root).is_excluded(path, false) {
+            return fail(ch,id,"File đã tạm dừng hoặc bị loại trừ".into());
+        }
         // Nguồn 1: file hiện tại nếu manifest hiện tại (hoặc revision yêu cầu) khớp hash.
         // Máy nguồn chỉ giữ manifest mới nhất, nên yêu cầu revision cũ vẫn được phục vụ
         // miễn là nội dung theo hash vẫn còn.
@@ -1188,10 +1194,20 @@ impl NodeInner {
         if offset > size {
             return fail(ch, id, "offset vượt quá kích thước file".into());
         }
-        let mut file = match File::open(&target) {
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(1);
+        }
+        let mut file = match options.open(&target) {
             Ok(f) => f,
             Err(e) => return fail(ch, id, format!("không mở được file nguồn: {e}")),
         };
+        if !matches!(scan::hash_file(&target, crate::backup::COPY_BUF), Ok((len, ref digest)) if len == size && digest == hash) {
+            return fail(ch, id, "File nguồn đã thay đổi sau khi phát hành".into());
+        }
         if offset > 0 && file.seek(SeekFrom::Start(offset)).is_err() {
             return fail(ch, id, "không đặt được vị trí đọc".into());
         }

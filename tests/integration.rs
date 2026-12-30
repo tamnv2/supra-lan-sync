@@ -241,6 +241,7 @@ fn offline_member_resumes_incrementally_when_back_online() {
     write(&folder_a, "base.txt", b"base-v2");
     a.node.sync_all(None, false).unwrap();
     assert_eq!(a.node.current_revision(), 2);
+    write(&folder_a, "base.txt", b"base-v3");
     write(&folder_a, "ba.txt", b"v3");
     a.node.sync_all(None, false).unwrap();
     assert_eq!(a.node.current_revision(), 3);
@@ -273,7 +274,7 @@ fn offline_member_resumes_incrementally_when_back_online() {
             .collect::<Vec<_>>()
     );
     let folder_b = PathBuf::from(&b.node.folder_stats()[0].local_path);
-    assert_eq!(fs::read(folder_b.join("base.txt")).unwrap(), b"base-v2");
+    assert_eq!(fs::read(folder_b.join("base.txt")).unwrap(), b"base-v3");
     assert_eq!(fs::read(folder_b.join("ba.txt")).unwrap(), b"v3");
 }
 
