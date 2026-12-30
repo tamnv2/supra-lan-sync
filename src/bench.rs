@@ -11,7 +11,7 @@ use crate::scan;
 use crate::util::now_ms;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 

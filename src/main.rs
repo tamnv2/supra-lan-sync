@@ -154,7 +154,7 @@ fn run_headless(args: &[String]) -> Result<(), String> {
         println!("Đã tạo nhóm '{group_name}'.");
         println!(
             "MÃ NHÓM (chỉ hiển thị lần này — hãy lưu an toàn): {}",
-            code.as_string()
+            code.encode()
         );
     }
     if let Some(code) = &h.join {

@@ -163,11 +163,8 @@ pub fn ensure_no_reparse_ancestors(root: &Path, rel: &str) -> Result<(), String>
     if is_reparse(&cur) {
         return Err("thu muc goc la symlink/junction".into());
     }
-    let parts: Vec<&str> = rel
-        .replace('\\', "/")
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .collect();
+    let normalized = rel.replace('\\', "/");
+    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
     if parts.is_empty() {
         return Ok(());
     }

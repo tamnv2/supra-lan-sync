@@ -199,7 +199,7 @@ struct MetaInfo {
 
 fn file_time_to_unix_ms(ft: u64) -> i64 {
     // FILETIME: 100ns ke tu 1601-01-01
-    (ft / 10_000) as i64 - 116_444_736_000_00
+    (ft / 10_000) as i64 - 11_644_473_600_000
 }
 
 #[cfg(windows)]
@@ -207,10 +207,9 @@ fn meta_info(md: &std::fs::Metadata) -> MetaInfo {
     use std::os::windows::fs::MetadataExt;
     let mtime_ms = file_time_to_unix_ms(md.last_write_time());
     let ctime_ms = file_time_to_unix_ms(md.creation_time());
-    let file_id = match (md.volume_serial_number(), md.file_index()) {
-        (Some(v), Some(i)) => format!("{v:08x}:{i:016x}"),
-        _ => String::new(),
-    };
+    // volume_serial_number()/file_index() cần feature windows_by_handle chưa ổn định,
+    // nên khóa cache dựa trên kích thước + mtime + creation time (đã có trong ScanRow).
+    let file_id = String::new();
     MetaInfo {
         size: md.len(),
         mtime_ms,
@@ -274,7 +273,7 @@ pub fn scan_folder(
     let mut result = ScanResult::default();
     let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
     let mut warnings = 0usize;
-    let mut push_warning = |result: &mut ScanResult, msg: String, warnings: &mut usize| {
+    let push_warning = |result: &mut ScanResult, msg: String, warnings: &mut usize| {
         if *warnings < MAX_WARNINGS {
             result.warnings.push(msg);
             *warnings += 1;

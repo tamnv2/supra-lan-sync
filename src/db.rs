@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS devices (
                 "INSERT INTO folders(folder_id,name,local_path,enabled,exclusions,created_at) VALUES(?1,?2,?3,1,?4,?5)",
                 params![folder_id, name, local_path, excl, now_ms()],
             )
+            .map(|_| ())
             .map_err(|e| format!("them thu muc loi: {e}"))
     }
 
@@ -454,7 +455,7 @@ CREATE TABLE IF NOT EXISTS devices (
                 .optional()
                 .ok()
                 .flatten();
-            if let Some(cj) = existing {
+            if existing.is_some() {
                 self.conn
                     .execute(
                         "UPDATE sessions SET revision=?2, base_revision=?3, source_device=?4, manifest_digest=?5, status=?6, total_bytes=?7, change_count=?8, token=?9, coordinator_epoch=?10 WHERE session_id=?1",

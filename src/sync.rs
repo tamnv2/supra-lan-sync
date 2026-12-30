@@ -1,21 +1,20 @@
 //! Nhom, thu muc, tao phien dong bo thu cong (manual Sync), coordinator lock va phuc vu file.
 //! Phan nhan phien / manifest nen / ap dung thay doi / xung dot / backup nam o `pull.rs`.
 
-use crate::backup;
 use crate::channel::SecureChannel;
 use crate::config::GroupConfig;
 use crate::crypto::{self, GroupCode};
 use crate::db::{folders_overlap, Folder};
 use crate::logging;
 use crate::model::*;
-use crate::node::{Node, NodeInner};
-use crate::protocol::{Control, Frame};
+use crate::node::NodeInner;
+use crate::protocol::Control;
 use crate::scan::{self, ExclusionSet, ScanResult};
 use crate::util::{self, now_ms};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -98,8 +97,17 @@ fn validate_sync_root(p: &Path) -> Result<(), String> {
         // Khong cho dong bo ca thu muc Users\<ten> (chua AppData, NTUSER.DAT...)
         forbidden.push(profile);
     }
+    // Chỉ cấm khi thư mục được chọn LÀ hoặc CHỨA thư mục hệ thống/hồ sơ người dùng
+    // (ví dụ C:\Users\Ten hoặc C:\Windows). Thư mục con như Documents vẫn được phép.
+    let norm = |s: &str| {
+        s.replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    };
+    let local_n = norm(&local);
     for f in &forbidden {
-        if folders_overlap(&local, f) {
+        let f_n = norm(f);
+        if local_n == f_n || f_n.starts_with(&format!("{local_n}\\")) {
             return Err(format!(
                 "không được đồng bộ thư mục hệ thống hoặc thư mục hồ sơ người dùng: {f}"
             ));
@@ -917,7 +925,7 @@ impl NodeInner {
         let cfg = self.config_snapshot();
         let group = cfg.group.clone().ok_or("chưa tham gia nhóm")?;
         let self_id = cfg.device_id.clone();
-        if group.coordinator_id == self_id || group.coordinator_id.is_empty() {
+        if group.coordinator_id == self_id {
             let epoch = group.coordinator_epoch.max(1);
             let (sid, rev, token) = self.db.lock().unwrap().try_grant_lock(
                 &group.group_id,
@@ -934,35 +942,37 @@ impl NodeInner {
                 epoch,
             });
         }
-        // Thu coordinator hien tai
-        if let Some((ip, port)) = self.find_peer_addr(&group.coordinator_id) {
-            match self.send_lock_request(
-                &ip,
-                port,
-                &self_id,
-                base_rev,
-                false,
-                group.coordinator_epoch,
-            ) {
-                Ok(resp) => {
-                    if resp.granted {
-                        return Ok(LockGrant {
-                            session_id: resp.session_id,
-                            revision: resp.revision,
-                            token: resp.token,
-                            coordinator_id: resp.coordinator_id,
-                            epoch: resp.epoch,
-                        });
+        // Thu coordinator hien tai (neu da biet)
+        if !group.coordinator_id.is_empty() {
+            if let Some((ip, port)) = self.find_peer_addr(&group.coordinator_id) {
+                match self.send_lock_request(
+                    &ip,
+                    port,
+                    &self_id,
+                    base_rev,
+                    false,
+                    group.coordinator_epoch,
+                ) {
+                    Ok(resp) => {
+                        if resp.granted {
+                            return Ok(LockGrant {
+                                session_id: resp.session_id,
+                                revision: resp.revision,
+                                token: resp.token,
+                                coordinator_id: resp.coordinator_id,
+                                epoch: resp.epoch,
+                            });
+                        }
+                        return Err(resp
+                            .error
+                            .unwrap_or_else(|| "điều phối viên từ chối cấp khóa".into()));
                     }
-                    return Err(resp
-                        .error
-                        .unwrap_or_else(|| "điều phối viên từ chối cấp khóa".into()));
-                }
-                Err(e) => {
-                    logging::warn(
-                        "coordinator",
-                        &format!("không gọi được coordinator {}: {e}", group.coordinator_id),
-                    );
+                    Err(e) => {
+                        logging::warn(
+                            "coordinator",
+                            &format!("không gọi được coordinator {}: {e}", group.coordinator_id),
+                        );
+                    }
                 }
             }
         }
@@ -1134,15 +1144,7 @@ impl NodeInner {
             );
         }
         let mut used_epoch = group.coordinator_epoch;
-        if !is_coordinator && fallback {
-            if epoch <= group.coordinator_epoch {
-                return deny(
-                    "epoch đề xuất không mới hơn".into(),
-                    &group.coordinator_id,
-                    group.coordinator_epoch,
-                    None,
-                );
-            }
+        if fallback && epoch > group.coordinator_epoch {
             used_epoch = epoch;
             if self
                 .update_config(|c| {

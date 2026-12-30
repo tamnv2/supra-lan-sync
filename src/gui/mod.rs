@@ -16,8 +16,14 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+#[inline]
+fn rgb(r: u32, g: u32, b: u32) -> u32 {
+    (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16)
+}
 
 const CLASS_MAIN: &str = "SupraLANSyncMainWnd";
 const CLASS_FORM: &str = "SupraLANSyncFormWnd";
@@ -652,7 +658,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                     let s = format!(
                         "Đã tạo nhóm '{}'.\n\nMÃ NHÓM (chỉ hiển thị một lần — hãy lưu an toàn):\n\n{}\n\nMọi máy muốn tham gia nhóm cần nhập đúng mã này.\nKhông gửi mã nhóm qua kênh không an toàn. Có thể bấm Ctrl+C để sao chép.",
                         v[0].trim(),
-                        code.as_string()
+                        code.encode()
                     );
                     msg_box(hwnd, &s, "Mã nhóm", MB_OK | MB_ICONINFORMATION);
                 }
@@ -951,7 +957,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 match node.restore_backup(id) {
                     Ok(()) => msg_box(hwnd, "Đã khôi phục file từ backup. Đây là thay đổi cục bộ — hãy đồng bộ khi sẵn sàng.", APP_NAME, MB_OK | MB_ICONINFORMATION),
                     Err(e) => msg_box(hwnd, &format!("Không khôi phục được: {e}"), APP_NAME, MB_OK | MB_ICONERROR),
-                }
+                };
             }
         }
         ID_CONFLICTS => {
@@ -1030,7 +1036,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                         APP_NAME,
                         MB_OK | MB_ICONERROR,
                     ),
-                }
+                };
             }
         }
         ID_TRAY_OPEN => {
@@ -1150,7 +1156,7 @@ unsafe fn paint_main(hwnd: HWND, hwnd_isize: isize) {
         right: rc.right - 16,
         bottom: 172,
     };
-    let bg = CreateSolidBrush(RGB(226, 232, 240));
+    let bg = CreateSolidBrush(rgb(226, 232, 240));
     FillRect(hdc, &bar, bg);
     DeleteObject(bg as HGDIOBJ);
     let ratio = with_gui(|g| {
@@ -1175,7 +1181,7 @@ unsafe fn paint_main(hwnd: HWND, hwnd_isize: isize) {
             right: bar.left + w,
             bottom: bar.bottom,
         };
-        let br = CreateSolidBrush(RGB(37, 99, 235));
+        let br = CreateSolidBrush(rgb(37, 99, 235));
         FillRect(hdc, &fill, br);
         DeleteObject(br as HGDIOBJ);
     }

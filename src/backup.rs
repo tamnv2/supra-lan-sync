@@ -70,15 +70,9 @@ fn clear_readonly(p: &Path) {
 
 /// Di chuyen file vao kho backup. Uu tien rename cung volume; neu khac volume thi copy roi xoa.
 /// Tra ve (duong dan tuong doi trong backups_dir, kich thuoc file).
-pub fn move_to_backup(
-    backups_dir: &Path,
-    session_id: &str,
-    folder_id: &str,
-    rel_path: &str,
-    src_abs: &Path,
-) -> Result<(String, u64), String> {
-    let size = fs::symlink_metadata(src_abs).map(|m| m.len()).unwrap_or(0);
-    let rel_ok = crate::util::validate_rel_path(rel_path)?;
+pub fn backup_rel_for(session_id: &str, folder_id: &str, rel_path: &str) -> Result<String, String> {
+    crate::util::validate_rel_path(rel_path)?;
+    let rel_norm = rel_path.replace('\\', "/");
     let safe_sid: String = session_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -92,7 +86,23 @@ pub fn move_to_backup(
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
-    let backup_rel = format!("{safe_sid}/{safe_fid}/{rel_ok}");
+    let safe_fid = if safe_fid.is_empty() {
+        "folder".to_string()
+    } else {
+        safe_fid
+    };
+    Ok(format!("{safe_sid}/{safe_fid}/{rel_norm}"))
+}
+
+pub fn move_to_backup(
+    backups_dir: &Path,
+    session_id: &str,
+    folder_id: &str,
+    rel_path: &str,
+    src_abs: &Path,
+) -> Result<(String, u64), String> {
+    let size = fs::symlink_metadata(src_abs).map(|m| m.len()).unwrap_or(0);
+    let backup_rel = backup_rel_for(session_id, folder_id, rel_path)?;
     let dst = safe_join(backups_dir, &backup_rel)?;
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("tao thu muc backup loi: {e}"))?;

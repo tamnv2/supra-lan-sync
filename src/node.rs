@@ -158,7 +158,9 @@ impl Node {
         }
         Ok(node)
     }
+}
 
+impl NodeInner {
     pub fn config_snapshot(&self) -> AppConfig {
         self.config.read().unwrap().clone()
     }
@@ -232,7 +234,9 @@ impl Node {
             }
         });
     }
+}
 
+impl Node {
     /// Khoi dong mang va cac luong nen.
     pub fn start(&self, enable_discovery: bool, enable_auto_pull: bool) -> Result<(), String> {
         if self.started.swap(true, Ordering::SeqCst) {
@@ -437,7 +441,9 @@ impl Node {
             node.trigger_pull();
         }
     }
+}
 
+impl NodeInner {
     pub fn record_peer_seen(
         &self,
         device_id: &str,
