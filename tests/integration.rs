@@ -287,7 +287,7 @@ fn local_conflict_is_detected_never_overwritten_and_can_be_resolved() {
 
     // May-B phat hien xung dot, KHONG ghi de du lieu cuc bo.
     assert!(
-        wait_until(20, || b.node.list_conflicts().len() > 0),
+        wait_until(20, || !b.node.list_conflicts().is_empty()),
         "May-B khong phat hien xung dot"
     );
     assert_eq!(b.node.current_revision(), 1);
