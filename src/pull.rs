@@ -191,6 +191,17 @@ impl NodeInner {
                 "không có máy nào trong nhóm online",
             ));
         }
+        if let Some((_, _, peer)) = remotes.iter().find(|(_, _, p)| p.device_id == p.coordinator_id && !p.coordinator_id.is_empty() && (group.coordinator_id.is_empty() || group.coordinator_id == p.device_id)) {
+            if group.coordinator_id.is_empty() {
+                self.update_config(|cfg| {
+                    if let Some(g) = cfg.group.as_mut() {
+                        g.coordinator_id = peer.coordinator_id.clone();
+                        g.coordinator_epoch = peer.coordinator_epoch;
+                        g.name = peer.group_name.clone();
+                    }
+                })?;
+            }
+        }
         let mut target_rev = local_rev;
         let mut providers: Vec<(String, u16, u64)> = Vec::new();
         for (ip, port, info) in &remotes {
@@ -323,7 +334,8 @@ impl NodeInner {
         let manifest = self.db.lock().unwrap().load_manifest(revision);
         let mut out: Vec<(String, String, String)> = Vec::new();
         for folder in folders {
-            let scan = self.scan_and_cache(folder, false)?;
+            let scan = self.scan_and_cache(folder, true)?;
+            let excluded = scan::ExclusionSet::new(&folder.exclusions, Some(&self.paths.root), Path::new(&folder.local_path));
             let scan_map: HashMap<&str, &FileEntry> =
                 scan.entries.iter().map(|e| (e.path.as_str(), e)).collect();
             let mf_entries: Vec<&FileEntry> = manifest
@@ -333,6 +345,9 @@ impl NodeInner {
             let mf_map: HashMap<&str, &FileEntry> =
                 mf_entries.iter().map(|e| (e.path.as_str(), *e)).collect();
             for e in &mf_entries {
+                if excluded.is_excluded(&e.path, e.kind == EntryKind::Dir) {
+                    continue;
+                }
                 match scan_map.get(e.path.as_str()) {
                     None => out.push((
                         folder.folder_id.clone(),
@@ -472,6 +487,10 @@ impl NodeInner {
             let Some(f) = folders.iter().find(|f| f.folder_id == ch.folder_id) else {
                 continue;
             };
+            let excluded = scan::ExclusionSet::new(&f.exclusions, Some(&self.paths.root), Path::new(&f.local_path));
+            if excluded.is_excluded(&ch.path, false) {
+                return Err(format!("Đường dẫn bị loại trừ trên máy này: {}", ch.path));
+            }
             util::safe_join(Path::new(&f.local_path), &ch.path)?;
             util::ensure_no_reparse_ancestors(Path::new(&f.local_path), &ch.path)?;
         }
@@ -581,6 +600,7 @@ impl NodeInner {
             st.current_session = Some(info.session_id.clone());
             st.started_at = Some(now_ms());
         });
+        let previous: HashMap<_, _> = old_entries.iter().map(|e| ((&e.folder_id, &e.path), e)).collect();
         let order = sort_changes(&detail.changes);
         let device_id = cfg.device_id.clone();
         let apply_result: Result<(), String> = (|| {
@@ -591,6 +611,21 @@ impl NodeInner {
                     .ok_or("thiếu thư mục đích")?;
                 let root = Path::new(&folder.local_path);
                 let target = util::safe_join(root, &ch.path)?;
+                let check_target = || -> Result<(), String> {
+                    util::ensure_no_reparse_ancestors(root, &ch.path)?;
+                    if !force {
+                        let valid = match previous.get(&(&ch.folder_id, &ch.path)) {
+                            Some(e) if e.kind == EntryKind::File => file_matches_hash(&target, &e.hash),
+                            Some(_) => target.is_dir(),
+                            None => !target.try_exists().map_err(|e| e.to_string())?,
+                        };
+                        if !valid {
+                            return Err(format!("Đích đã thay đổi khi đang nhận: {}", ch.path));
+                        }
+                    }
+                    Ok(())
+                };
+                check_target()?;
                 match ch.kind {
                     ChangeKind::Delete => {
                         if let Ok(md) = fs::symlink_metadata(&target) {
@@ -697,6 +732,38 @@ impl NodeInner {
                                         target.display()
                                     ));
                                 }
+                                // Tai file ve staging (resume neu da co)
+                                let staging =
+                                    self.paths.staging_dir.join(format!("{}.part", entry.hash));
+                                {
+                                    let st = &self.status;
+                                    let started_ref = started;
+                                    let info_ref = &info;
+                                    let mut on_bytes = |n: u64| {
+                                        bytes_done += n;
+                                        if let Ok(mut guard) = st.lock() {
+                                            guard.bytes_done = bytes_done;
+                                            let elapsed =
+                                                started_ref.elapsed().as_secs_f64().max(0.001);
+                                            guard.speed_bps = bytes_done as f64 / elapsed;
+                                            if guard.speed_bps > 1.0 {
+                                                let remain =
+                                                    info_ref.total_bytes.saturating_sub(bytes_done)
+                                                        as f64;
+                                                guard.eta_sec =
+                                                    Some((remain / guard.speed_bps).ceil() as u64);
+                                            }
+                                        }
+                                    };
+                                    self.fetch_file_to_staging(
+                                        providers,
+                                        info.revision,
+                                        entry,
+                                        &staging,
+                                        &mut on_bytes,
+                                    )?;
+                                }
+                                check_target()?;
                                 // Backup file cu neu co
                                 let mut backup_rel_opt: Option<String> = None;
                                 if target.is_file() {
@@ -754,37 +821,6 @@ impl NodeInner {
                                     )?;
                                 }
                                 let _ = backup_rel_opt;
-                                // Tai file ve staging (resume neu da co)
-                                let staging =
-                                    self.paths.staging_dir.join(format!("{}.part", entry.hash));
-                                {
-                                    let st = &self.status;
-                                    let started_ref = started;
-                                    let info_ref = &info;
-                                    let mut on_bytes = |n: u64| {
-                                        bytes_done += n;
-                                        if let Ok(mut guard) = st.lock() {
-                                            guard.bytes_done = bytes_done;
-                                            let elapsed =
-                                                started_ref.elapsed().as_secs_f64().max(0.001);
-                                            guard.speed_bps = bytes_done as f64 / elapsed;
-                                            if guard.speed_bps > 1.0 {
-                                                let remain =
-                                                    info_ref.total_bytes.saturating_sub(bytes_done)
-                                                        as f64;
-                                                guard.eta_sec =
-                                                    Some((remain / guard.speed_bps).ceil() as u64);
-                                            }
-                                        }
-                                    };
-                                    self.fetch_file_to_staging(
-                                        providers,
-                                        info.revision,
-                                        entry,
-                                        &staging,
-                                        &mut on_bytes,
-                                    )?;
-                                }
                                 self.place_staged_file(&staging, &target)?;
                                 let _ = fs::remove_file(&staging);
                                 if backup_rel_opt.is_none() {
@@ -917,22 +953,11 @@ impl NodeInner {
             .map_err(|e| format!("không tạo được thư mục {}: {e}", parent.display()))?;
         let tmp = parent.join(format!(".sls-tmp-{}", util::random_hex(6)));
         backup::copy_file_buffered(staging, &tmp, backup::COPY_BUF)?;
-        if target.exists() {
-            if target.is_dir() {
-                let _ = fs::remove_file(&tmp);
-                return Err(format!("đích {} là thư mục", target.display()));
-            }
-            clear_readonly(target);
-        }
-        match fs::rename(&tmp, target) {
-            Ok(_) => Ok(()),
-            Err(e) => {
-                let _ = fs::remove_file(&tmp);
-                Err(format!(
-                    "thay thế file đích thất bại (file có thể đang bị khóa): {e}"
-                ))
-            }
-        }
+        // A new file at the destination belongs to the user. Never replace it.
+        let result = fs::hard_link(&tmp, target)
+            .map_err(|e| format!("Không tạo được file đích an toàn {}: {e}", target.display()));
+        let _ = fs::remove_file(&tmp);
+        result
     }
 
     // ------------------------------------------------------------------
@@ -1199,38 +1224,38 @@ impl NodeInner {
             .map(PathBuf::from)
             .unwrap_or_else(|| util::documents_dir().join("SupraLANSync"));
         for fid in &folder_ids {
+            if fid.len() != 16 || !fid.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Mã thư mục không hợp lệ".into()); }
             if self.db.lock().unwrap().get_folder(fid).is_some() {
                 continue;
             }
             let meta = folders_meta.iter().find(|f| &f.folder_id == fid);
             let name = meta
                 .map(|f| f.name.clone())
-                .unwrap_or_else(|| format!("Thư mục {}", &fid[..fid.len().min(6)]));
+                .unwrap_or_else(|| format!("Thư mục {}", fid.chars().take(6).collect::<String>()));
             let base_name = util::sanitize_name(&name);
+            util::validate_rel_path(&base_name)?;
+            crate::sync::validate_sync_root(&join_root)?;
             let mut dir_path = join_root.join(&base_name);
             let mut n = 1;
             loop {
-                let exists = self
-                    .db
-                    .lock()
-                    .unwrap()
-                    .get_folder_by_path(&dir_path.to_string_lossy())
-                    .is_some()
-                    || self.db.lock().unwrap().list_folders().iter().any(|f| {
-                        crate::db::folders_overlap(&f.local_path, &dir_path.to_string_lossy())
-                    });
+                let known = self.db.lock().unwrap().list_folders();
+                if known.iter().any(|f| crate::db::folders_overlap(&f.local_path, &join_root.to_string_lossy()) && Path::new(&f.local_path).components().count() <= join_root.components().count()) {
+                    return Err("Thư mục nhận nằm trong một thư mục đã đồng bộ".into());
+                }
+                let exists = known.iter().any(|f| crate::db::folders_overlap(&f.local_path, &dir_path.to_string_lossy()));
                 if !exists {
                     break;
                 }
                 n += 1;
                 dir_path = join_root.join(format!("{base_name}-{n}"));
             }
+            util::ensure_no_reparse_ancestors(&join_root, &dir_path.file_name().unwrap().to_string_lossy())?;
             fs::create_dir_all(&dir_path)
                 .map_err(|e| format!("không tạo được thư mục nền {}: {e}", dir_path.display()))?;
             self.db
                 .lock()
                 .unwrap()
-                .add_folder(fid, &name, &dir_path.to_string_lossy(), &[])?;
+                .add_folder(fid, &name, &dir_path.to_string_lossy(), meta.map(|m| m.exclusions.as_slice()).unwrap_or_default())?;
             self.push_event(
                 "INFO",
                 &format!("Đã tạo ánh xạ thư mục '{}' → {}", name, dir_path.display()),
@@ -1247,7 +1272,10 @@ impl NodeInner {
         for f in &relevant {
             fs::create_dir_all(&f.local_path)
                 .map_err(|e| format!("không tạo được thư mục {}: {e}", f.local_path))?;
-            self.scan_and_cache(f, false)?;
+            if !f.enabled {
+                return Err(format!("Thư mục đang tạm dừng: {}", f.name));
+            }
+            self.scan_and_cache(f, true)?;
         }
         // Tinh truoc du lieu can tai (tai su dung file da giong nhau)
         let mut scan_cache: HashMap<String, HashMap<String, crate::db::ScanRow>> = HashMap::new();
@@ -1256,6 +1284,21 @@ impl NodeInner {
                 f.folder_id.clone(),
                 self.db.lock().unwrap().load_scan(&f.folder_id),
             );
+        }
+        let expected: HashMap<_, _> = entries.iter().map(|e| ((&e.folder_id, &e.path), e)).collect();
+        for f in &relevant {
+            let excluded = scan::ExclusionSet::new(&f.exclusions, Some(&self.paths.root), Path::new(&f.local_path));
+            for e in entries.iter().filter(|e| e.folder_id == f.folder_id) {
+                util::validate_rel_path(&e.path)?;
+                if excluded.is_excluded(&e.path, e.kind == EntryKind::Dir) {
+                    return Err(format!("Đường dẫn bị loại trừ: {}", e.path));
+                }
+            }
+            for (path, row) in &scan_cache[&f.folder_id] {
+                if !expected.get(&(&f.folder_id, path)).is_some_and(|e| e.kind == row.kind && e.hash == row.hash && e.size == row.size) {
+                    return Err(format!("Xung đột dữ liệu nền: {path}. Giữ nguyên dữ liệu cục bộ."));
+                }
+            }
         }
         let mut total_bytes: u64 = 0;
         let mut files_total: u64 = 0;
@@ -1278,13 +1321,11 @@ impl NodeInner {
             st.current_session = Some(format!("{BASELINE_SID_PREFIX}{target}"));
             st.started_at = Some(now_ms());
         });
-        let settings = cfg.settings.clone();
-        let expires_at = now_ms() + (settings.backup_days as i64) * 24 * 3600 * 1000;
         let session_id = format!("{BASELINE_SID_PREFIX}{target}");
         let mut files_done = 0u64;
         let mut bytes_done = 0u64;
         let started = Instant::now();
-        let mut replaced = 0u64;
+        
         // Tao thu muc truoc
         for e in entries.iter().filter(|e| e.kind == EntryKind::Dir) {
             let Some(f) = relevant.iter().find(|f| f.folder_id == e.folder_id) else {
@@ -1324,54 +1365,12 @@ impl NodeInner {
                     target.display()
                 ));
             }
-            let mut had_backup = false;
-            if target.is_file() {
-                let brel = backup::backup_rel_for(&session_id, &f.folder_id, &e.path)?;
-                let jid = self.db.lock().unwrap().add_journal(
-                    &session_id,
-                    "upsert",
-                    &f.folder_id,
-                    &e.path,
-                    Some(&brel),
-                    &e.hash,
-                    true,
-                    "pending",
-                )?;
-                let (actual_rel, size) = backup::move_to_backup(
-                    &self.paths.backups_dir,
-                    &session_id,
-                    &f.folder_id,
-                    &e.path,
-                    &target,
-                )?;
-                self.db.lock().unwrap().add_backup(
-                    &session_id,
-                    &f.folder_id,
-                    &e.path,
-                    &actual_rel,
-                    "baseline_replace",
-                    size,
-                    expires_at,
-                )?;
-                self.db
-                    .lock()
-                    .unwrap()
-                    .set_journal_state(jid, "backup_done");
-                replaced += 1;
-                had_backup = true;
+            if target.try_exists().map_err(|e| e.to_string())? {
+                return Err(format!("Xung đột dữ liệu nền: {}", target.display()));
             }
-            if !had_backup {
-                self.db.lock().unwrap().add_journal(
-                    &session_id,
-                    "upsert",
-                    &f.folder_id,
-                    &e.path,
-                    None,
-                    &e.hash,
-                    false,
-                    "pending",
-                )?;
-            }
+            let jid = self.db.lock().unwrap().add_journal(
+                &session_id, "upsert", &f.folder_id, &e.path, None, &e.hash, false, "pending",
+            )?;
             let staging = self.paths.staging_dir.join(format!("{}.part", e.hash));
             {
                 let st = &self.status;
@@ -1392,20 +1391,10 @@ impl NodeInner {
                 };
                 self.fetch_file_to_staging(providers, target_rev, e, &staging, &mut on_bytes)?;
             }
+            util::ensure_no_reparse_ancestors(Path::new(&f.local_path), &e.path)?;
             self.place_staged_file(&staging, &target)?;
             let _ = fs::remove_file(&staging);
-            {
-                let db = self.db.lock().unwrap();
-                for row in db.list_journal() {
-                    if row.session_id == session_id
-                        && row.folder_id == f.folder_id
-                        && row.path == e.path
-                        && row.state != "done"
-                    {
-                        db.set_journal_state(row.id, "done");
-                    }
-                }
-            }
+            self.db.lock().unwrap().set_journal_state(jid, "done");
             files_done += 1;
             if let Ok(mut st) = self.status.lock() {
                 st.files_done = files_done;
@@ -1415,17 +1404,11 @@ impl NodeInner {
             .lock()
             .unwrap()
             .commit_baseline(target, &entries, &digest, &session_id, &source)?;
-        let mut msg = format!(
+        let msg = format!(
             "Đã nhận dữ liệu nền revision {} ({} file)",
             target,
             entries.iter().filter(|e| e.kind == EntryKind::File).count()
         );
-        if replaced > 0 {
-            msg.push_str(&format!(
-                "; {} file cục bộ khác nội dung đã được sao lưu trước khi thay thế",
-                replaced
-            ));
-        }
         Ok(PullResult {
             outcome: "baseline".into(),
             from_revision: local_rev,

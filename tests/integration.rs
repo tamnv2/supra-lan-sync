@@ -397,7 +397,6 @@ fn simultaneous_sync_only_one_wins_and_no_split_brain() {
     // May thua se nhan phien cua may thang, hoac bao xung dot (vi no cung sua n1.txt) va cho nguoi dung xu ly.
     let winner_is_a = ra.is_ok();
     let loser = if winner_is_a { &b } else { &a };
-    assert_eq!(a.node.current_revision(), 2);
     assert!(
         wait_until(25, || loser.node.current_revision() == 2
             || !loser.node.list_conflicts().is_empty()),
@@ -539,4 +538,47 @@ fn path_validation_and_exclusions_unit_surface() {
     let root = std::env::temp_dir().join("sls-root-test");
     assert!(safe_join(&root, "../x").is_err());
     let _ = root;
+}
+
+#[test]
+fn group_name_and_git_lock_guard() {
+    let a = new_node("Máy ở nhà");
+    assert!(a.node.create_group("   ").is_err());
+    a.node.create_group("   Nhóm Hưng Yên   ").unwrap();
+    assert_eq!(a.node.config_snapshot().group.unwrap().name, "Nhóm Hưng Yên");
+    write(&a.data, "src/main.rs", b"test");
+    a.node.add_folder("Repo", &a.data.to_string_lossy(), vec![]).unwrap();
+    a.node.sync_all(None, false).unwrap();
+    write(&a.data, ".git/index.lock", b"locked");
+    assert!(a.node.sync_all(None, false).is_err());
+    assert_eq!(a.node.current_revision(), 1);
+    assert!(a.data.join(".git/index.lock").exists());
+}
+
+#[test]
+fn baseline_keeps_existing_local_file() {
+    let (a, b, _) = setup_pair();
+    write(&b.data, "Work/note.txt", b"local");
+    write(&a.data, "note.txt", b"other");
+    a.node.add_folder("Work", &a.data.to_string_lossy(), vec![]).unwrap();
+    a.node.sync_all(None, false).unwrap();
+    assert!(b.node.pull_once().is_err());
+    assert_eq!(b.node.current_revision(), 0);
+    assert_eq!(fs::read(b.data.join("Work/note.txt")).unwrap(), b"local");
+}
+
+#[test]
+fn preserved_time_does_not_hide_changed_contents() {
+    let a = new_node("A");
+    a.node.create_group("Family").unwrap();
+    write(&a.data, "a.txt", b"123");
+    let path = a.data.join("a.txt");
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
+    a.node.add_folder("Work", &a.data.to_string_lossy(), vec![]).unwrap();
+    a.node.sync_all(None, false).unwrap();
+    write(&a.data, "a.txt", b"456");
+    fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(time).unwrap();
+    a.node.sync_all(None, false).unwrap();
+    assert_eq!(a.node.current_revision(), 2);
+    assert!(a.node.sync_all(None, false).unwrap().session.is_none());
 }

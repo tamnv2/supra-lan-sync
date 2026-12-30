@@ -65,7 +65,10 @@ struct LockRespData {
     error: Option<String>,
 }
 
-fn validate_sync_root(p: &Path) -> Result<(), String> {
+pub(crate) fn validate_sync_root(p: &Path) -> Result<(), String> {
+    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) || p.ancestors().any(util::is_reparse) {
+        return Err("Đường dẫn chứa liên kết hoặc thư mục cha".into());
+    }
     if !p.is_absolute() {
         return Err("đường dẫn thư mục phải là đường dẫn tuyệt đối".into());
     }
@@ -108,7 +111,8 @@ fn validate_sync_root(p: &Path) -> Result<(), String> {
     let local_n = norm(&local);
     for f in &forbidden {
         let f_n = norm(f);
-        if local_n == f_n || f_n.starts_with(&format!("{local_n}\\")) {
+        let is_profile = std::env::var("USERPROFILE").is_ok_and(|v| norm(&v) == f_n);
+        if (!is_profile && !f_n.ends_with("\\appdata") && local_n.starts_with(&format!("{f_n}\\"))) || local_n == f_n || f_n.starts_with(&format!("{local_n}\\")) {
             return Err(format!(
                 "không được đồng bộ thư mục hệ thống hoặc thư mục hồ sơ người dùng: {f}"
             ));
@@ -195,6 +199,12 @@ impl NodeInner {
             .map_err(|_| "khóa đồng bộ bị lỗi".to_string())?;
         if self.config_snapshot().group.is_some() {
             return Err("máy đã thuộc một nhóm; hãy rời nhóm trước khi tham gia nhóm khác".into());
+        }
+        if let Some(root) = join_root.filter(|r| !r.trim().is_empty()) {
+            validate_sync_root(Path::new(root.trim()))?;
+            if folders_overlap(&self.paths.root.to_string_lossy(), root.trim()) {
+                return Err("Không nhận vào thư mục dữ liệu ứng dụng".into());
+            }
         }
         let code = GroupCode::parse(code_str)?;
         let key = code.derive_key()?;
@@ -726,12 +736,18 @@ impl NodeInner {
             return Err("chưa có thư mục nào được chọn để đồng bộ".into());
         }
         let local_rev = self.current_revision();
+        if !self.list_conflicts().is_empty() {
+            return Err("Hãy xử lý xung đột trước khi gửi".into());
+        }
         let old_manifest = self.db.lock().unwrap().load_manifest(local_rev);
+        if manifest_digest(&old_manifest) != self.db.lock().unwrap().manifest_digest() {
+            return Err("Dữ liệu phiên nền không còn toàn vẹn".into());
+        }
 
         let mut folder_scans: Vec<(Folder, ScanResult)> = Vec::new();
         for folder in &selected {
             self.set_status(|st| st.phase = format!("Đang quét thư mục '{}'...", folder.name));
-            let res = self.scan_and_cache(folder, full_verify)?;
+            let res = self.scan_and_cache(folder, full_verify || cfg!(windows))?;
             for w in res.warnings.iter().take(5) {
                 logging::warn("scan", &format!("[{}] {}", folder.name, w));
             }
@@ -785,21 +801,15 @@ impl NodeInner {
             coordinator_epoch: grant.epoch,
         };
 
-        // Bao cho coordinator (neu khong phai chinh minh) truoc khi commit de coordinator biet phien.
         if grant.coordinator_id != cfg.device_id {
-            if let Some((ip, port)) = self.find_peer_addr(&grant.coordinator_id) {
-                if let Ok(mut c) = self.connect_addr(&ip, port) {
-                    let _ = c.notify(Control::AnnounceSession { info: info.clone() });
-                }
+            let (ip, port) = self.find_peer_addr(&grant.coordinator_id).ok_or("Mất kết nối điều phối viên")?;
+            let mut c = self.connect_addr(&ip, port)?;
+            if !matches!(c.request(Control::ReserveRevision { info: info.clone() })?, Control::Pong) {
+                return Err("Điều phối viên chưa xác nhận phiên".into());
             }
         }
-
-        if let Err(e) = self
-            .db
-            .lock()
-            .unwrap()
-            .commit_new_revision(&info, &new_entries, &changes)
-        {
+        let commit = self.db.lock().unwrap().commit_new_revision(&info, &new_entries, &changes);
+        if let Err(e) = commit {
             self.cancel_lock(&grant.session_id);
             return Err(format!("không ghi nhận được phiên đồng bộ: {e}"));
         }
@@ -891,20 +901,6 @@ impl NodeInner {
         }
     }
 
-    fn send_takeover(
-        &self,
-        ip: &str,
-        port: u16,
-        coordinator_id: &str,
-        epoch: u64,
-    ) -> Result<(), String> {
-        let mut conn = self.connect_addr(ip, port)?;
-        conn.notify(Control::Takeover {
-            coordinator_id: coordinator_id.to_string(),
-            epoch,
-        })
-    }
-
     pub fn cancel_lock(&self, session_id: &str) {
         let cfg = self.config_snapshot();
         if let Some(g) = cfg.group {
@@ -923,8 +919,6 @@ impl NodeInner {
         self.db.lock().unwrap().release_lock(session_id);
     }
 
-    /// Xin khoa tao phien moi. Neu coordinator khong phan hoi: kiem tra tat ca may online cung o mot revision,
-    /// bau coordinator moi (device_id nho nhat) va xin khoa voi epoch cao hon (fencing).
     fn acquire_sync_lock(&self, base_rev: u64) -> Result<LockGrant, String> {
         let cfg = self.config_snapshot();
         let group = cfg.group.clone().ok_or("chưa tham gia nhóm")?;
@@ -946,152 +940,31 @@ impl NodeInner {
                 epoch,
             });
         }
-        // Thu coordinator hien tai (neu da biet)
-        if !group.coordinator_id.is_empty() {
-            if let Some((ip, port)) = self.find_peer_addr(&group.coordinator_id) {
-                match self.send_lock_request(
-                    &ip,
-                    port,
-                    &self_id,
-                    base_rev,
-                    false,
-                    group.coordinator_epoch,
-                ) {
-                    Ok(resp) => {
-                        if resp.granted {
-                            return Ok(LockGrant {
-                                session_id: resp.session_id,
-                                revision: resp.revision,
-                                token: resp.token,
-                                coordinator_id: resp.coordinator_id,
-                                epoch: resp.epoch,
-                            });
-                        }
-                        return Err(resp
-                            .error
-                            .unwrap_or_else(|| "điều phối viên từ chối cấp khóa".into()));
-                    }
-                    Err(e) => {
-                        logging::warn(
-                            "coordinator",
-                            &format!("không gọi được coordinator {}: {e}", group.coordinator_id),
-                        );
-                    }
-                }
-            }
-        }
-        // Failover: thu thap thong tin tat ca may reachable
-        let mut reachable: Vec<(String, u16, crate::node::InfoLite)> = Vec::new();
         for (ip, port) in self.candidate_addrs() {
-            if ip == "127.0.0.1" && port == self.own_tcp_port.get() {
+            let Ok(info) = self.peer_info_at(&ip, port) else { continue };
+            if info.device_id != info.coordinator_id || info.coordinator_id.is_empty()
+                || (!group.coordinator_id.is_empty() && group.coordinator_id != info.coordinator_id) {
                 continue;
             }
-            if let Ok(info) = self.peer_info_at(&ip, port) {
-                if info.device_id == self_id {
-                    continue;
+            if info.revision != base_rev || info.manifest_digest != self.db.lock().unwrap().manifest_digest() {
+                return Err("Máy chưa có đúng phiên bản của điều phối viên".into());
+            }
+            self.record_peer_seen(&info.device_id, &info.device_name, &info.app_version, info.revision, &ip, port, false);
+            self.update_config(|c| {
+                if let Some(g) = c.group.as_mut() {
+                    g.coordinator_id = info.coordinator_id.clone();
+                    g.coordinator_epoch = info.coordinator_epoch;
                 }
-                self.record_peer_seen(
-                    &info.device_id,
-                    &info.device_name,
-                    &info.app_version,
-                    info.revision,
-                    &ip,
-                    port,
-                    false,
-                );
-                reachable.push((ip, port, info));
+            })?;
+            let resp = self.send_lock_request(&ip, port, &self_id, base_rev, false, info.coordinator_epoch)?;
+            if !resp.granted || resp.coordinator_id != info.device_id || resp.revision != base_rev + 1 {
+                return Err(resp.error.unwrap_or_else(|| "Điều phối viên từ chối cấp khóa".into()));
             }
+            return Ok(LockGrant { session_id: resp.session_id, revision: resp.revision, token: resp.token, coordinator_id: resp.coordinator_id, epoch: resp.epoch });
         }
-        if reachable.is_empty() {
-            return Err(
-                "không kết nối được điều phối viên và không có máy nào khác trong nhóm".into(),
-            );
-        }
-        for (_, _, info) in &reachable {
-            if let Some(active) = &info.active_session {
-                if !active.is_empty() {
-                    return Err("nhóm đang có phiên đồng bộ khác chưa hoàn tất".into());
-                }
-            }
-            if info.revision != base_rev {
-                return Err(format!(
-                    "máy {} đang ở revision {} khác với máy này ({}); hãy đồng bộ trước khi phát hành",
-                    info.device_name, info.revision, base_rev
-                ));
-            }
-        }
-        let mut ids: Vec<String> = reachable
-            .iter()
-            .map(|(_, _, i)| i.device_id.clone())
-            .collect();
-        ids.push(self_id.clone());
-        ids.sort();
-        let elected = ids[0].clone();
-        let new_epoch = group.coordinator_epoch.max(1) + 1;
-        let grant = if elected == self_id {
-            let (sid, rev, token) = self.db.lock().unwrap().try_grant_lock(
-                &group.group_id,
-                base_rev,
-                &self_id,
-                LOCK_LEASE_MS,
-                new_epoch,
-            )?;
-            for (ip, port, _) in &reachable {
-                let _ = self.send_takeover(ip, *port, &self_id, new_epoch);
-            }
-            LockGrant {
-                session_id: sid,
-                revision: rev,
-                token,
-                coordinator_id: self_id.clone(),
-                epoch: new_epoch,
-            }
-        } else {
-            let Some((eip, eport, _)) = reachable
-                .iter()
-                .find(|(_, _, i)| i.device_id == elected)
-                .map(|(ip, p, i)| (ip.clone(), *p, i.clone()))
-            else {
-                return Err("không tìm thấy điều phối viên mới".into());
-            };
-            let resp = self.send_lock_request(&eip, eport, &self_id, base_rev, true, new_epoch)?;
-            if !resp.granted {
-                return Err(resp
-                    .error
-                    .unwrap_or_else(|| "điều phối viên mới từ chối cấp khóa".into()));
-            }
-            for (ip, port, info) in &reachable {
-                if info.device_id != elected {
-                    let _ = self.send_takeover(ip, *port, &resp.coordinator_id, resp.epoch);
-                }
-            }
-            LockGrant {
-                session_id: resp.session_id,
-                revision: resp.revision,
-                token: resp.token,
-                coordinator_id: resp.coordinator_id,
-                epoch: resp.epoch,
-            }
-        };
-        let gid = grant.coordinator_id.clone();
-        let ep = grant.epoch;
-        self.update_config(|c| {
-            if let Some(g) = c.group.as_mut() {
-                g.coordinator_id = gid;
-                g.coordinator_epoch = ep;
-            }
-        })?;
-        self.push_event(
-            "INFO",
-            &format!(
-                "Điều phối viên mới được bầu: {} (epoch {})",
-                grant.coordinator_id, grant.epoch
-            ),
-        );
-        Ok(grant)
+        Err("Cần máy điều phối trực tuyến để phát hành phiên mới. Hãy cập nhật tất cả máy.".into())
     }
 
-    /// Xu ly RequestLock tren may nay (coordinator hoac tiep nhan failover).
     pub(crate) fn handle_request_lock(
         &self,
         device_id: &str,
@@ -1138,8 +1011,8 @@ impl NodeInner {
             );
         }
         let self_id = cfg.device_id.clone();
-        let is_coordinator = group.coordinator_id == self_id || group.coordinator_id.is_empty();
-        if !is_coordinator && !fallback {
+        let is_coordinator = group.coordinator_id == self_id;
+        if !is_coordinator || fallback || epoch != group.coordinator_epoch {
             return deny(
                 "không phải điều phối viên hiện tại của nhóm".into(),
                 &group.coordinator_id,
@@ -1147,27 +1020,7 @@ impl NodeInner {
                 None,
             );
         }
-        let mut used_epoch = group.coordinator_epoch;
-        if fallback && epoch > group.coordinator_epoch {
-            used_epoch = epoch;
-            if self
-                .update_config(|c| {
-                    if let Some(g) = c.group.as_mut() {
-                        g.coordinator_id = self_id.clone();
-                        g.coordinator_epoch = epoch;
-                    }
-                })
-                .is_err()
-            {
-                return deny(
-                    "không lưu được thay đổi điều phối viên".into(),
-                    &group.coordinator_id,
-                    group.coordinator_epoch,
-                    None,
-                );
-            }
-            self.push_event("INFO", &format!("Tiếp nhận vai trò điều phối viên (epoch {epoch}) do coordinator cũ không phản hồi"));
-        }
+        let used_epoch = group.coordinator_epoch;
         let res = self.db.lock().unwrap().try_grant_lock(
             &group.group_id,
             base_revision,

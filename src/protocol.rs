@@ -51,6 +51,10 @@ pub enum Control {
         folders: Vec<FolderInfo>,
         #[serde(default)]
         group_name: String,
+        #[serde(default)]
+        coordinator_id: String,
+        #[serde(default)]
+        coordinator_epoch: u64,
     },
     SessionAvail {
         info: SessionInfo,
@@ -142,6 +146,9 @@ pub enum Control {
     },
     CancelLock {
         session_id: String,
+    },
+    ReserveRevision {
+        info: SessionInfo,
     },
     AnnounceSession {
         info: SessionInfo,

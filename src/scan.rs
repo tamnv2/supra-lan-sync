@@ -84,7 +84,9 @@ impl ExclusionSet {
                 return true;
             }
         }
-        if self.set.is_match(&normalized) {
+        if self.set.is_match(&normalized)
+            || normalized.match_indices('/').any(|(i, _)| self.set.is_match(&normalized[..i]))
+        {
             return true;
         }
         if is_dir && self.set.is_match(format!("{normalized}/")) {
@@ -288,56 +290,36 @@ pub fn scan_folder(
         if cancel.load(Ordering::Relaxed) {
             return Err("da huy quet".into());
         }
-        let rd = match std::fs::read_dir(&dir_abs) {
-            Ok(r) => r,
-            Err(e) => {
-                push_warning(
-                    &mut result,
-                    format!("khong doc duoc thu muc {}: {e}", dir_abs.display()),
-                    &mut warnings,
-                );
-                continue;
-            }
-        };
+        let rd = std::fs::read_dir(&dir_abs)
+            .map_err(|e| format!("Không đọc được {}: {e}", dir_abs.display()))?;
         for ent in rd {
             if cancel.load(Ordering::Relaxed) {
                 return Err("da huy quet".into());
             }
-            let ent = match ent {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-            let name = ent.file_name();
-            let name_str = name.to_string_lossy().to_string();
+            let ent = ent.map_err(|e| format!("Không đọc được mục thư mục: {e}"))?;
+            let name_str = ent.file_name().into_string().map_err(|_| "Tên file không hợp lệ")?;
             let rel = if dir_rel.is_empty() {
                 name_str.clone()
             } else {
                 format!("{dir_rel}/{name_str}")
             };
             // symlink_metadata de khong di theo symlink/junction
-            let md = match std::fs::symlink_metadata(ent.path()) {
-                Ok(m) => m,
-                Err(e) => {
-                    push_warning(
-                        &mut result,
-                        format!("khong doc metadata {rel}: {e}"),
-                        &mut warnings,
-                    );
-                    continue;
-                }
-            };
+            let md = std::fs::symlink_metadata(ent.path())
+                .map_err(|e| format!("Không đọc được thông tin {rel}: {e}"))?;
             let is_dir = md.is_dir();
-            if md.file_type().is_symlink() || is_reparse_meta(&md) {
-                result.reparse_skipped += 1;
-                push_warning(
-                    &mut result,
-                    format!("bo qua symlink/junction/reparse point (khong ho tro): {rel}"),
-                    &mut warnings,
-                );
-                continue;
-            }
             if excl.is_excluded(&rel, is_dir) {
                 continue;
+            }
+            if md.file_type().is_symlink() || is_reparse_meta(&md) {
+                return Err(format!("Hãy loại trừ liên kết không hỗ trợ: {rel}"));
+            }
+            let lower = rel.to_ascii_lowercase();
+            if (lower == ".git" || lower.ends_with("/.git")) && md.is_file() {
+                return Err(format!("Cần kiểm tra ánh xạ worktree/submodule: {rel}"));
+            }
+            if lower.split('/').any(|p| p == ".git") && (lower.ends_with(".lock")
+                || matches!(name_str.as_str(), "MERGE_HEAD" | "REBASE_HEAD" | "rebase-apply" | "rebase-merge" | "gc.pid" | "CHERRY_PICK_HEAD" | "worktrees" | "alternates")) {
+                return Err(format!("Git đang bận hoặc có dữ liệu liên kết: {rel}"));
             }
             if is_dir {
                 let entry = FileEntry {
@@ -378,16 +360,13 @@ pub fn scan_folder(
                     result.reused_files += 1;
                     cached.map(|c| c.hash.clone()).unwrap_or_default()
                 } else {
-                    match hash_file(&ent.path(), buf_size) {
-                        Ok((_, h)) => {
-                            result.hashed_files += 1;
-                            h
-                        }
-                        Err(e) => {
-                            push_warning(&mut result, e, &mut warnings);
-                            continue;
-                        }
+                    let (size, hash) = hash_file(&ent.path(), buf_size)?;
+                    let after = std::fs::symlink_metadata(ent.path()).map_err(|e| e.to_string())?;
+                    if size != md.len() || size != after.len() || md.modified().ok() != after.modified().ok() || is_reparse_meta(&after) {
+                        return Err(format!("File thay đổi trong lúc quét: {rel}"));
                     }
+                    result.hashed_files += 1;
+                    hash
                 };
                 let entry = FileEntry {
                     folder_id: folder_id.to_string(),

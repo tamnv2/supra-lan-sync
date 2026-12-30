@@ -168,8 +168,7 @@ pub fn ensure_no_reparse_ancestors(root: &Path, rel: &str) -> Result<(), String>
     if parts.is_empty() {
         return Ok(());
     }
-    // Kiem tra cac thu muc cha (khong tinh thanh phan cuoi cung)
-    for part in &parts[..parts.len() - 1] {
+    for part in &parts {
         cur.push(part);
         match std::fs::symlink_metadata(&cur) {
             Ok(md) => {
@@ -180,7 +179,8 @@ pub fn ensure_no_reparse_ancestors(root: &Path, rel: &str) -> Result<(), String>
                     ));
                 }
             }
-            Err(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.to_string()),
         }
     }
     Ok(())

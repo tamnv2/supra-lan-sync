@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const APP_NAME: &str = "Supra LAN Sync";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// Do dai khoi du lieu truyen file (256 KiB).
 pub const CHUNK_SIZE: usize = 256 * 1024;
 /// Kich thuoc frame ma hoa toi da (JSON dieu khien hoac chunk + overhead).

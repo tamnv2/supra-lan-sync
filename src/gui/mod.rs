@@ -146,12 +146,7 @@ unsafe fn ctl(
         null(),
     );
     if !hwnd.is_null() {
-        SendMessageW(
-            hwnd,
-            WM_SETFONT,
-            ui_font(false),
-            1,
-        );
+        SendMessageW(hwnd, WM_SETFONT, ui_font(false), 1);
     }
     hwnd
 }
@@ -265,7 +260,10 @@ fn refresh_gui(g: &mut GuiState) {
             (ID_JOIN_GROUP, !joined),
             (ID_ADD_FOLDER, joined),
             (ID_LEAVE, joined),
-            (ID_SYNC, joined && node.folder_stats().iter().any(|f| f.enabled)),
+            (
+                ID_SYNC,
+                joined && node.folder_stats().iter().any(|f| f.enabled),
+            ),
         ] {
             EnableWindow(GetDlgItem(hwnd, id as i32), i32::from(enabled && !busy));
         }
@@ -330,7 +328,11 @@ fn refresh_gui(g: &mut GuiState) {
             .map(|f| {
                 format!(
                     "{}|{}|{}|{}|{:?}",
-                    f.folder_id, f.name, f.local_path, f.enabled, (f.indexed_files, f.indexed_bytes)
+                    f.folder_id,
+                    f.name,
+                    f.local_path,
+                    f.enabled,
+                    (f.indexed_files, f.indexed_bytes)
                 )
             })
             .collect::<Vec<_>>()
@@ -470,12 +472,7 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
                 hinst,
                 null(),
             );
-            SendMessageW(
-                h_static,
-                WM_SETFONT,
-                ui_font(false),
-                1,
-            );
+            SendMessageW(h_static, WM_SETFONT, ui_font(false), 1);
             let mut style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32;
             if *password {
                 style |= ES_PASSWORD as u32;
@@ -495,12 +492,7 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
                 hinst,
                 null(),
             );
-            SendMessageW(
-                h_edit,
-                WM_SETFONT,
-                ui_font(false),
-                1,
-            );
+            SendMessageW(h_edit, WM_SETFONT, ui_font(false), 1);
             if h_edit.is_null() {
                 DestroyWindow(hwnd);
                 return None;
@@ -523,12 +515,7 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
             hinst,
             null(),
         );
-        SendMessageW(
-            h_ok,
-            WM_SETFONT,
-            ui_font(false),
-            1,
-        );
+        SendMessageW(h_ok, WM_SETFONT, ui_font(false), 1);
         let cancelw = wide("Hủy");
         let h_cancel = CreateWindowExW(
             0,
@@ -544,12 +531,7 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
             hinst,
             null(),
         );
-        SendMessageW(
-            h_cancel,
-            WM_SETFONT,
-            ui_font(false),
-            1,
-        );
+        SendMessageW(h_cancel, WM_SETFONT, ui_font(false), 1);
 
         let state = FormState {
             hwnd: hwnd as isize,
@@ -717,8 +699,16 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 "Tham gia nhóm",
                 &[
                     ("Mã nhóm (SLS1-...):", "", true),
-                    ("Thư mục đích (để trống = Documents\\SupraLANSync):", "", false),
-                    ("IP máy trong LAN (tuỳ chọn, ví dụ 192.168.1.20:47812)", "", false),
+                    (
+                        "Thư mục đích (để trống = Documents\\SupraLANSync):",
+                        "",
+                        false,
+                    ),
+                    (
+                        "IP máy trong LAN (tuỳ chọn, ví dụ 192.168.1.20:47812)",
+                        "",
+                        false,
+                    ),
                 ],
             ) else {
                 return;
@@ -851,13 +841,45 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 "Cài đặt",
                 &[
                     ("Tên máy này:", &cfg.device_name, false),
-                    ("Chế độ hiệu năng (saver / balanced / max):", match s.mode { PerfMode::Saver => "saver", PerfMode::Balanced => "balanced", PerfMode::Max => "max" }, false),
-                    ("Giới hạn băng thông KB/s (0 = không giới hạn):", &s.bandwidth_limit_kbps.to_string(), false),
-                    ("Backup giữ bao nhiêu ngày:", &s.backup_days.to_string(), false),
-                    ("Backup tối đa bao nhiêu MB:", &s.backup_max_mb.to_string(), false),
-                    ("Tự khởi động cùng Windows (1 = có, 0 = không):", if s.autostart { "1" } else { "0" }, false),
-                    ("Thu nhỏ xuống khay khi bấm X (1 = có, 0 = không):", if s.minimize_to_tray { "1" } else { "0" }, false),
-                    ("Cổng TCP (đổi cần khởi động lại; 0 = giữ nguyên):", "0", false),
+                    (
+                        "Chế độ hiệu năng (saver / balanced / max):",
+                        match s.mode {
+                            PerfMode::Saver => "saver",
+                            PerfMode::Balanced => "balanced",
+                            PerfMode::Max => "max",
+                        },
+                        false,
+                    ),
+                    (
+                        "Giới hạn băng thông KB/s (0 = không giới hạn):",
+                        &s.bandwidth_limit_kbps.to_string(),
+                        false,
+                    ),
+                    (
+                        "Backup giữ bao nhiêu ngày:",
+                        &s.backup_days.to_string(),
+                        false,
+                    ),
+                    (
+                        "Backup tối đa bao nhiêu MB:",
+                        &s.backup_max_mb.to_string(),
+                        false,
+                    ),
+                    (
+                        "Tự khởi động cùng Windows (1 = có, 0 = không):",
+                        if s.autostart { "1" } else { "0" },
+                        false,
+                    ),
+                    (
+                        "Thu nhỏ xuống khay khi bấm X (1 = có, 0 = không):",
+                        if s.minimize_to_tray { "1" } else { "0" },
+                        false,
+                    ),
+                    (
+                        "Cổng TCP (đổi cần khởi động lại; 0 = giữ nguyên):",
+                        "0",
+                        false,
+                    ),
                     ("IP hoặc IP:cổng, cách nhau bằng dấu phẩy", &peers, false),
                 ],
             ) else {
@@ -983,7 +1005,11 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
             if list.is_empty() {
                 return;
             }
-            let Some(v) = prompt_form(hwnd, "Khôi phục", &[("Mã bản sao cần khôi phục", "", false)]) else {
+            let Some(v) = prompt_form(
+                hwnd,
+                "Khôi phục",
+                &[("Mã bản sao cần khôi phục", "", false)],
+            ) else {
                 return;
             };
             let id = v[0].trim().parse::<i64>().unwrap_or(0);
@@ -1261,8 +1287,21 @@ unsafe extern "system" fn main_proc(
             let dc = wparam as HDC;
             let id = GetDlgCtrlID(lparam as HWND) as usize;
             let side = id == 1200;
-            let bg = if side { rgb(22, 39, 65) } else if id == ID_LOG_EDIT { rgb(255, 255, 255) } else { rgb(240, 244, 249) };
-            SetTextColor(dc, if side { rgb(255, 255, 255) } else { rgb(29, 52, 80) });
+            let bg = if side {
+                rgb(22, 39, 65)
+            } else if id == ID_LOG_EDIT {
+                rgb(255, 255, 255)
+            } else {
+                rgb(240, 244, 249)
+            };
+            SetTextColor(
+                dc,
+                if side {
+                    rgb(255, 255, 255)
+                } else {
+                    rgb(29, 52, 80)
+                },
+            );
             SetBkColor(dc, bg);
             SetDCBrushColor(dc, bg);
             GetStockObject(DC_BRUSH) as isize
@@ -1328,8 +1367,19 @@ unsafe fn ui_font(bold: bool) -> usize {
     *slot.get_or_init(|| {
         CreateFontW(
             if bold { -17 } else { -14 },
-            0, 0, 0, if bold { 600 } else { 400 },
-            0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr(),
+            0,
+            0,
+            0,
+            if bold { 600 } else { 400 },
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5,
+            0,
+            wide("Segoe UI").as_ptr(),
         ) as usize
     })
 }
@@ -1353,13 +1403,22 @@ unsafe fn draw_button(param: LPARAM) -> LRESULT {
     DeleteObject(brush);
     let old = SelectObject(dc, ui_font(false) as HGDIOBJ);
     SetBkColor(dc, bg);
-    SetTextColor(dc, match (primary, disabled) {
-        (true, true) => rgb(75, 95, 123),
-        (false, true) => rgb(151, 172, 200),
-        _ => rgb(255, 255, 255),
-    });
+    SetTextColor(
+        dc,
+        match (primary, disabled) {
+            (true, true) => rgb(75, 95, 123),
+            (false, true) => rgb(151, 172, 200),
+            _ => rgb(255, 255, 255),
+        },
+    );
     let label = wide(&get_text(item.hwndItem));
-    DrawTextW(dc, label.as_ptr(), -1, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(
+        dc,
+        label.as_ptr(),
+        -1,
+        &mut rc,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+    );
     if item.itemState & 16 != 0 {
         DrawFocusRect(dc, &rc);
     }
@@ -1430,10 +1489,20 @@ fn create_children(hwnd: HWND) -> Result<(), String> {
             add("BUTTON", title, BS_OWNERDRAW as u32 | WS_TABSTOP, id)?;
         }
         for id in [ID_DEVICES, ID_FOLDERS, ID_CONFLICT_LIST] {
-            add("LISTBOX", "", WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT as u32, id)?;
+            add(
+                "LISTBOX",
+                "",
+                WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT as u32,
+                id,
+            )?;
             SendMessageW(GetDlgItem(hwnd, id as i32), LB_SETHORIZONTALEXTENT, 1300, 0);
         }
-        add("EDIT", "", WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32 | ES_AUTOVSCROLL as u32, ID_LOG_EDIT)?;
+        add(
+            "EDIT",
+            "",
+            WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32 | ES_AUTOVSCROLL as u32,
+            ID_LOG_EDIT,
+        )?;
         arrange(hwnd);
         Ok(())
     }
@@ -1448,16 +1517,20 @@ thread_local! {
 #[test]
 fn windows_modal_captures_live_unicode_and_discards_cancel() {
     let fields = [("Tên", "", false), ("Mã", "", true)];
-    TEST_ACTION.with(|a| a.set(Some(|h| unsafe {
-        set_text(GetDlgItem(h, 100), "Nhóm Hưng Yên");
-        set_text(GetDlgItem(h, 101), "test-123");
-        PostMessageW(h, WM_COMMAND, 1, 0);
-    })));
+    TEST_ACTION.with(|a| {
+        a.set(Some(|h| unsafe {
+            set_text(GetDlgItem(h, 100), "Nhóm Hưng Yên");
+            set_text(GetDlgItem(h, 101), "test-123");
+            PostMessageW(h, WM_COMMAND, 1, 0);
+        }))
+    });
     let values = prompt_form(null_mut(), "Test", &fields).unwrap();
     assert_eq!(values, ["Nhóm Hưng Yên", "test-123"]);
-    TEST_ACTION.with(|a| a.set(Some(|h| unsafe {
-        PostMessageW(h, WM_COMMAND, 2, 0);
-    })));
+    TEST_ACTION.with(|a| {
+        a.set(Some(|h| unsafe {
+            PostMessageW(h, WM_COMMAND, 2, 0);
+        }))
+    });
     assert!(prompt_form(null_mut(), "Test", &fields).is_none());
 }
 

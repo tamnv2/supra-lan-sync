@@ -645,6 +645,8 @@ impl NodeInner {
                 active_session,
                 folders,
                 group_name,
+                coordinator_id,
+                coordinator_epoch,
             } => Ok(InfoLite {
                 device_id,
                 device_name,
@@ -654,6 +656,8 @@ impl NodeInner {
                 active_session,
                 folders,
                 group_name,
+                coordinator_id,
+                coordinator_epoch,
             }),
             Control::Error { message } => Err(message),
             _ => Err("phan hoi khong mong doi".into()),
@@ -721,7 +725,9 @@ impl NodeInner {
                 if our_gid.as_deref() == Some(info.group_id.as_str())
                     && info.source_device != self.config_snapshot().device_id
                 {
-                    let _ = self.db.lock().unwrap().upsert_session(info, None);
+                    if info.revision <= self.current_revision() {
+                        return;
+                    }
                     self.push_event(
                         "INFO",
                         &format!(
@@ -760,33 +766,7 @@ impl NodeInner {
                     db.meta_del("active_base");
                 }
             }
-            Control::AnnounceSession { info } => {
-                let _ = self.db.lock().unwrap().upsert_session(info, None);
-            }
-            Control::Takeover {
-                coordinator_id,
-                epoch,
-            } => {
-                let mut changed = false;
-                let mut cfg = self.config.write().unwrap();
-                if let Some(g) = cfg.group.as_mut() {
-                    if *epoch > g.coordinator_epoch {
-                        g.coordinator_id = coordinator_id.clone();
-                        g.coordinator_epoch = *epoch;
-                        changed = true;
-                    }
-                }
-                drop(cfg);
-                if changed {
-                    let _ = self.paths.save_config(&self.config.read().unwrap());
-                    self.push_event(
-                        "INFO",
-                        &format!(
-                            "Điều phối viên nhóm chuyển sang {coordinator_id} (epoch {epoch})"
-                        ),
-                    );
-                }
-            }
+            // Only a fenced request can reserve a revision. Ignore legacy takeover broadcasts.
             _ => {}
         }
     }
@@ -814,6 +794,8 @@ impl NodeInner {
             manifest_digest: db.manifest_digest(),
             active_session: active,
             folders,
+            coordinator_id: cfg.group.as_ref().map(|g| g.coordinator_id.clone()).unwrap_or_default(),
+            coordinator_epoch: cfg.group.as_ref().map(|g| g.coordinator_epoch).unwrap_or_default(),
             group_name: cfg
                 .group
                 .as_ref()
@@ -885,9 +867,18 @@ impl NodeInner {
         &self,
         ch: &mut SecureChannel,
         ctrl: Control,
-        _peer_id: &str,
+        peer_id: &str,
     ) -> Result<(), String> {
         match ctrl {
+            Control::ReserveRevision { info } => {
+                let cfg = self.config_snapshot();
+                let group = cfg.group.ok_or("Chưa tham gia nhóm")?;
+                if group.coordinator_id != cfg.device_id || group.group_id != info.group_id || group.coordinator_epoch != info.coordinator_epoch {
+                    return Err("Sai điều phối viên".into());
+                }
+                self.db.lock().unwrap().reserve_revision(&info, peer_id)?;
+                ch.send_ctrl(&Control::Pong)
+            }
             Control::Ping => ch.send_ctrl(&Control::Pong),
             Control::InfoReq => ch.send_ctrl(&self.build_info_resp()),
             Control::ListSessions { after_revision } => {
@@ -941,6 +932,9 @@ impl NodeInner {
                 fallback,
                 epoch,
             } => {
+                if device_id != peer_id {
+                    return Err("Sai thiết bị yêu cầu".into());
+                }
                 let resp = self.handle_request_lock(&device_id, base_revision, fallback, epoch);
                 ch.send_ctrl(&resp)
             }
@@ -962,6 +956,8 @@ pub struct InfoLite {
     pub active_session: Option<String>,
     pub folders: Vec<FolderInfo>,
     pub group_name: String,
+    pub coordinator_id: String,
+    pub coordinator_epoch: u64,
 }
 
 /// Parse "ip" hoac "ip:port" (ho ten may cung duoc).

@@ -959,7 +959,6 @@ CREATE TABLE IF NOT EXISTS devices (
             "applied_sessions",
             "conflicts",
             "journal",
-            "backups",
         ] {
             tx.execute(&format!("DELETE FROM {t}"), [])
                 .map_err(|e| e.to_string())?;
@@ -967,6 +966,7 @@ CREATE TABLE IF NOT EXISTS devices (
         tx.execute("DELETE FROM devices", [])
             .map_err(|e| e.to_string())?;
         for k in [
+            "reserved_revision",
             "current_revision",
             "manifest_digest",
             "active_session_id",
@@ -1169,6 +1169,21 @@ CREATE TABLE IF NOT EXISTS devices (
     }
 
     /// Coordinator cap khoa tao phien moi. Tra ve (session_id, revision, token).
+    pub fn reserve_revision(&self, info: &SessionInfo, peer_id: &str) -> Result<(), String> {
+        let granted = self.get_session(&info.session_id).ok_or("Phiên không tồn tại")?.info;
+        if granted.source_device != peer_id || info.source_device != peer_id
+            || granted.status != "granted" || granted.token != info.token
+            || granted.revision != info.revision || granted.base_revision != info.base_revision
+            || self.current_revision() != info.base_revision
+            || self.meta_get("active_session_id").as_deref() != Some(&info.session_id)
+            || self.meta_get("active_until").and_then(|v| v.parse::<i64>().ok()).unwrap_or_default() <= now_ms()
+        {
+            return Err("Khóa phiên không còn hợp lệ".into());
+        }
+        self.conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('reserved_revision',?1)", params![info.revision.to_string()]).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn try_grant_lock(
         &mut self,
         group_id: &str,
@@ -1190,6 +1205,9 @@ CREATE TABLE IF NOT EXISTS devices (
         let cur: u64 = get_meta(&tx, "current_revision")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+        if get_meta(&tx, "reserved_revision").and_then(|v| v.parse::<u64>().ok()).unwrap_or_default() > cur {
+            return Err("Đang chờ điều phối viên nhận phiên đã cấp".into());
+        }
         let active = get_meta(&tx, "active_session_id");
         let until: i64 = get_meta(&tx, "active_until")
             .and_then(|v| v.parse().ok())
