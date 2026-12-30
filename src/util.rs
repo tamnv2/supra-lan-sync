@@ -14,13 +14,13 @@ pub fn format_time(ms: i64) -> String {
     if ms <= 0 {
         return "-".to_string();
     }
-    chrono::DateTime::from_timestamp_millis(ms)
+    jiff::Timestamp::from_millisecond(ms)
         .map(|d| {
-            d.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y %H:%M:%S")
+            d.to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%d/%m/%Y %H:%M:%S")
                 .to_string()
         })
-        .unwrap_or_else(|| "-".to_string())
+        .unwrap_or_else(|_| "-".to_string())
 }
 
 pub fn format_bytes(n: u64) -> String {

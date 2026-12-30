@@ -72,10 +72,10 @@ fn write_line(level: &str, module: &str, message: &str) {
     if level == "DEBUG" && !logger.debug {
         return;
     }
-    let now = chrono::Local::now();
+    let now = jiff::Zoned::now();
     let line = format!(
         "{} {:<5} [{}] {}\n",
-        now.format("%Y-%m-%d %H:%M:%S%.3f"),
+        now.strftime("%Y-%m-%d %H:%M:%S%.3f"),
         level,
         module,
         message
@@ -94,12 +94,12 @@ fn write_line(level: &str, module: &str, message: &str) {
     if need_rotate {
         if let Some((old_path, _)) = guard.take() {
             let rotated =
-                old_path.with_file_name(format!("app-{}.log", now.format("%Y%m%d-%H%M%S")));
+                old_path.with_file_name(format!("app-{}.log", now.strftime("%Y%m%d-%H%M%S")));
             let _ = std::fs::rename(&old_path, rotated);
         }
     }
     if guard.is_none() {
-        let path = logger.dir.join(format!("app-{}.log", now.format("%Y%m%d")));
+        let path = logger.dir.join(format!("app-{}.log", now.strftime("%Y%m%d")));
         match OpenOptions::new().create(true).append(true).open(&path) {
             Ok(f) => *guard = Some((path, f)),
             Err(_) => return,
@@ -111,7 +111,7 @@ fn write_line(level: &str, module: &str, message: &str) {
     }
     drop(guard);
     // Don log qua han toi da 1 lan/ngay.
-    let now_ms = chrono::Local::now().timestamp_millis();
+    let now_ms = crate::util::now_ms();
     if let Ok(mut last) = logger.last_cleanup.lock() {
         if now_ms - *last > 24 * 3600 * 1000 {
             *last = now_ms;

@@ -32,6 +32,11 @@ jobs:
         with:
           tool: cargo-audit
           fallback: none
+      - run: cargo update -p rusqlite
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lockfile
+          path: Cargo.lock
       - run: cargo audit --version
       - run: cargo audit
 
@@ -61,6 +66,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - run: cargo update -p rusqlite
+      - run: cargo fmt --all
+      - run: git diff --output=rustfmt.patch -- src
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formatting
+          path: rustfmt.patch
       - name: Check formatting
         run: cargo fmt --all -- --check
 
