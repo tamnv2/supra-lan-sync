@@ -20,8 +20,8 @@
 
 ### Kết quả CI gần nhất
 
-- CI (`push` lên `main`): _xem mục “Lịch sử kiểm tra” bên dưới (cập nhật sau khi workflow hoàn tất)_.
-- Release `v1.0.0`: _xem lịch sử bên dưới_.
+- CI (`push` lên `main`, commit `4798773`, run `52776968274`): **PASS** — fmt, clippy `-D warnings`, 18 unit test, 8 integration test, build debug (GUI + CLI), `--bench 8`, audit advisory.
+- Release `v1.0.0`: xem mục 5 “Lịch sử kiểm tra”.
 
 ## 2. Giới hạn & khoảng trống đã biết (trung thực)
 
@@ -57,4 +57,9 @@
 | 2026-12-30 | CI (commit đầu) | FAIL | Lỗi biên dịch đầu tiên — đã sửa |
 | 2026-12-30 | CI | FAIL | Lint clippy — đã sửa |
 | 2026-12-30 | CI | FAIL | 2 lint còn lại trong `node.rs` — đã sửa |
-| 2026-12-30 | CI | _đang cập nhật_ | Xem GitHub Actions |
+| 2026-12-30 | CI `dc53c61` | FAIL | Unit test: AAD kênh bảo mật, glob loại trừ, kỳ vọng scan — đã sửa |
+| 2026-12-30 | CI `ce4f02f` (52774752400) | FAIL | Integration: khóa coordinator không được nhả sau khi phát hành phiên — đã sửa |
+| 2026-12-30 | CI `5dda6e8` (52775334121) | FAIL | Integration: kỳ vọng xung đột/đồng thời sai thiết kế; thiếu phục vụ revision cũ — đã sửa |
+| 2026-12-30 | CI `1301670` (52776150228) | FAIL | Offline resume: máy nguồn không phục vụ file của revision cũ — đã sửa |
+| 2026-12-30 | CI `4798773` (52776968274) | **PASS** | 18 unit + 8 integration PASS, build debug PASS, bench 8 MB PASS |
+| 2026-12-30 | Release `v1.0.0` | xem lần chạy workflow | `gh run list --workflow=release.yml` |
