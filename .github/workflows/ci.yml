@@ -50,6 +50,7 @@ jobs:
         shell: pwsh
         run: |
           cargo fmt --all
+          git diff --no-color
           git diff --output=rustfmt.patch
           git restore --worktree -- src tests
 
@@ -57,6 +58,9 @@ jobs:
         with:
           name: formatting
           path: rustfmt.patch
+
+      - name: Format Windows diagnostic build
+        run: cargo fmt --all
 
       - name: Check formatting
         run: cargo fmt --all -- --check

@@ -85,11 +85,10 @@ fn with_gui<R>(f: impl FnOnce(&mut GuiState) -> R) -> Option<R> {
     GUI.get().and_then(|m| m.lock().ok().map(|mut g| f(&mut g)))
 }
 
-#[allow(dead_code)]
 struct FormState {
     hwnd: isize,
     edits: Vec<isize>,
-    ok: bool,
+    values: Option<Vec<String>>,
 }
 static FORM: OnceLock<Mutex<FormState>> = OnceLock::new();
 
@@ -150,7 +149,7 @@ unsafe fn ctl(
         SendMessageW(
             hwnd,
             WM_SETFONT,
-            GetStockObject(DEFAULT_GUI_FONT) as usize,
+            ui_font(false),
             1,
         );
     }
@@ -259,8 +258,24 @@ fn refresh_gui(g: &mut GuiState) {
     let node = g.node.clone();
     let hwnd = g.hwnd as HWND;
     unsafe {
+        let joined = node.config_snapshot().group.is_some();
+        let busy = node.status_snapshot().syncing;
+        for (id, enabled) in [
+            (ID_CREATE_GROUP, !joined),
+            (ID_JOIN_GROUP, !joined),
+            (ID_ADD_FOLDER, joined),
+            (ID_LEAVE, joined),
+            (ID_SYNC, joined && node.folder_stats().iter().any(|f| f.enabled)),
+        ] {
+            EnableWindow(GetDlgItem(hwnd, id as i32), i32::from(enabled && !busy));
+        }
         // Trang thai
-        set_text(g.h_status as HWND, &status_text(&node));
+        let heading = if joined {
+            status_text(&node)
+        } else {
+            "Tạo nhóm hoặc tham gia bằng mã nhóm".into()
+        };
+        set_text(g.h_status as HWND, &heading);
         let st = node.status_snapshot();
         set_text(g.h_progress as HWND, &status_detail(&st));
         set_text(g.h_group as HWND, &group_text(&node));
@@ -303,7 +318,7 @@ fn refresh_gui(g: &mut GuiState) {
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
             }
             if devices.is_empty() {
-                let w = wide("(chưa có thiết bị nào — hãy tạo/tham gia nhóm và thêm IP máy khác trong Cài đặt)");
+                let w = wide("  Chưa có thiết bị kết nối");
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
             }
         }
@@ -314,8 +329,8 @@ fn refresh_gui(g: &mut GuiState) {
             .iter()
             .map(|f| {
                 format!(
-                    "{}|{}|{}|{}|{}",
-                    f.folder_id, f.name, f.local_path, f.enabled, f.indexed_files
+                    "{}|{}|{}|{}|{:?}",
+                    f.folder_id, f.name, f.local_path, f.enabled, (f.indexed_files, f.indexed_bytes)
                 )
             })
             .collect::<Vec<_>>()
@@ -337,7 +352,7 @@ fn refresh_gui(g: &mut GuiState) {
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
             }
             if folders.is_empty() {
-                let w = wide("(chưa có thư mục — bấm 'Thêm thư mục' để chọn thư mục cần đồng bộ)");
+                let w = wide("  Chọn “Thêm thư mục” để bắt đầu");
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
             }
         }
@@ -359,7 +374,7 @@ fn refresh_gui(g: &mut GuiState) {
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
             }
             if conflicts.is_empty() {
-                let w = wide("(không có xung đột)");
+                let w = wide("  Không có xung đột");
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
             }
         }
@@ -400,8 +415,10 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
         RegisterClassExW(&wc);
 
         let n = fields.len() as i32;
-        let fw = 520i32;
-        let fh = 92 + n * 58 + 46;
+        let cols = if n > 5 { 2 } else { 1 };
+        let fw = if cols == 2 { 740 } else { 508 };
+        let cell = (fw - 40) / cols;
+        let fh = 114 + ((n + cols - 1) / cols) * 62;
         let mut rc: RECT = std::mem::zeroed();
         if !parent.is_null() {
             GetWindowRect(parent, &mut rc);
@@ -436,16 +453,17 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
         }
         let mut edits = Vec::new();
         for (i, (label, initial, password)) in fields.iter().enumerate() {
-            let ly = 14 + i as i32 * 58;
+            let ly = 14 + i as i32 / cols * 62;
+            let lx = 18 + i as i32 % cols * cell;
             let lw = wide(label);
             let h_static = CreateWindowExW(
                 0,
                 wide("STATIC").as_ptr(),
                 lw.as_ptr(),
                 WS_CHILD | WS_VISIBLE,
-                18,
+                lx,
                 ly,
-                fw - 36,
+                cell - 12,
                 18,
                 hwnd,
                 null_mut(),
@@ -455,22 +473,22 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
             SendMessageW(
                 h_static,
                 WM_SETFONT,
-                GetStockObject(DEFAULT_GUI_FONT) as usize,
+                ui_font(false),
                 1,
             );
-            let mut style = WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32;
+            let mut style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32;
             if *password {
                 style |= ES_PASSWORD as u32;
             }
-            let hl = wide(label);
+            let hl = wide(initial);
             let h_edit = CreateWindowExW(
                 WS_EX_CLIENTEDGE,
                 wide("EDIT").as_ptr(),
                 hl.as_ptr(),
                 style,
-                18,
+                lx,
                 ly + 22,
-                fw - 36,
+                cell - 12,
                 24,
                 hwnd,
                 (100 + i) as HMENU,
@@ -480,14 +498,16 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
             SendMessageW(
                 h_edit,
                 WM_SETFONT,
-                GetStockObject(DEFAULT_GUI_FONT) as usize,
+                ui_font(false),
                 1,
             );
-            let init = wide(initial);
-            SetWindowTextW(h_edit, init.as_ptr());
+            if h_edit.is_null() {
+                DestroyWindow(hwnd);
+                return None;
+            }
             edits.push(h_edit as isize);
         }
-        let by = fh - 54;
+        let by = fh - 86;
         let okw = wide("OK");
         let h_ok = CreateWindowExW(
             0,
@@ -506,7 +526,7 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
         SendMessageW(
             h_ok,
             WM_SETFONT,
-            GetStockObject(DEFAULT_GUI_FONT) as usize,
+            ui_font(false),
             1,
         );
         let cancelw = wide("Hủy");
@@ -527,21 +547,21 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
         SendMessageW(
             h_cancel,
             WM_SETFONT,
-            GetStockObject(DEFAULT_GUI_FONT) as usize,
+            ui_font(false),
             1,
         );
 
         let state = FormState {
             hwnd: hwnd as isize,
             edits: edits.clone(),
-            ok: false,
+            values: None,
         };
         {
             let cell = FORM.get_or_init(|| {
                 Mutex::new(FormState {
                     hwnd: 0,
                     edits: Vec::new(),
-                    ok: false,
+                    values: None,
                 })
             });
             *cell.lock().unwrap() = state;
@@ -553,11 +573,28 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
         if let Some(first) = edits.first() {
             SetFocus(*first as HWND);
         }
+        #[cfg(test)]
+        TEST_ACTION.with(|action| {
+            if let Some(callback) = action.take() {
+                callback(hwnd);
+            }
+        });
         let mut msg: MSG = std::mem::zeroed();
         while IsWindow(hwnd) != 0 {
             let r = GetMessageW(&mut msg, null_mut(), 0, 0);
             if r <= 0 {
+                if r == 0 {
+                    PostQuitMessage(msg.wParam as i32);
+                }
                 break;
+            }
+            if msg.message == WM_KEYDOWN && matches!(msg.wParam, 13 | 27) {
+                let action = if msg.wParam == 13 { 1 } else { 2 };
+                SendMessageW(hwnd, WM_COMMAND, action, 0);
+                continue;
+            }
+            if IsDialogMessageW(hwnd, &msg) != 0 {
+                continue;
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -566,18 +603,10 @@ fn prompt_form(parent: HWND, title: &str, fields: &[(&str, &str, bool)]) -> Opti
             EnableWindow(parent, 1);
             SetForegroundWindow(parent);
         }
-        let ok = FORM
-            .get()
-            .and_then(|c| c.lock().ok().map(|s| s.ok))
-            .unwrap_or(false);
-        if !ok {
-            return None;
+        if IsWindow(hwnd) != 0 {
+            DestroyWindow(hwnd);
         }
-        let mut out = Vec::new();
-        for e in edits {
-            out.push(get_text(e as HWND));
-        }
-        Some(out)
+        FORM.get()?.lock().ok()?.values.take()
     }
 }
 
@@ -594,7 +623,7 @@ unsafe extern "system" fn form_proc(
                 if let Some(cell) = FORM.get() {
                     if let Ok(mut s) = cell.lock() {
                         if s.hwnd == hwnd as isize {
-                            s.ok = true;
+                            s.values = Some(s.edits.iter().map(|e| get_text(*e as HWND)).collect());
                         }
                     }
                 }
@@ -687,9 +716,9 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 hwnd,
                 "Tham gia nhóm",
                 &[
-                    ("Mã nhóm (SLS1-...):", "", false),
+                    ("Mã nhóm (SLS1-...):", "", true),
                     ("Thư mục đích (để trống = Documents\\SupraLANSync):", "", false),
-                    ("IP máy khác trong LAN (tuỳ chọn, ví dụ 192.168.1.20 hoặc 192.168.1.20:47812):", "", false),
+                    ("IP máy trong LAN (tuỳ chọn, ví dụ 192.168.1.20:47812)", "", false),
                 ],
             ) else {
                 return;
@@ -746,7 +775,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                     ("Đường dẫn đầy đủ trên máy này:", "", false),
                     (
                         "Loại trừ (glob, cách nhau bởi dấu ; — tuỳ chọn):",
-                        "*.tmp; ~$*; Thumbs.db; .git",
+                        "",
                         false,
                     ),
                 ],
@@ -829,7 +858,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                     ("Tự khởi động cùng Windows (1 = có, 0 = không):", if s.autostart { "1" } else { "0" }, false),
                     ("Thu nhỏ xuống khay khi bấm X (1 = có, 0 = không):", if s.minimize_to_tray { "1" } else { "0" }, false),
                     ("Cổng TCP (đổi cần khởi động lại; 0 = giữ nguyên):", "0", false),
-                    ("IP máy khác trong LAN (cách nhau bởi dấu phẩy; ví dụ 192.168.1.20,192.168.1.21:47812):", &peers, false),
+                    ("IP hoặc IP:cổng, cách nhau bằng dấu phẩy", &peers, false),
                 ],
             ) else {
                 return;
@@ -949,8 +978,12 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
             if list.is_empty() {
                 text.push_str("(chưa có bản backup nào — backup được tạo tự động trước khi ghi đè/xoá file)\n");
             }
-            text.push_str("\nNhập số hiệu backup cần KHÔI PHỤC (0 = không khôi phục):");
-            let Some(v) = prompt_form(hwnd, "Backup & khôi phục", &[(&text, "0", false)]) else {
+            text.push_str("\nGhi nhớ mã bản sao cần khôi phục.");
+            msg_box(hwnd, &text, "Danh sách bản sao", MB_OK | MB_ICONINFORMATION);
+            if list.is_empty() {
+                return;
+            }
+            let Some(v) = prompt_form(hwnd, "Khôi phục", &[("Mã bản sao cần khôi phục", "", false)]) else {
                 return;
             };
             let id = v[0].trim().parse::<i64>().unwrap_or(0);
@@ -1150,12 +1183,19 @@ unsafe fn paint_main(hwnd: HWND, hwnd_isize: isize) {
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut rc);
-    // Thanh tien do o y = 150..172
+    let surface = CreateSolidBrush(rgb(240, 244, 249));
+    FillRect(hdc, &rc, surface);
+    DeleteObject(surface);
+    rc.right = 184;
+    let nav = CreateSolidBrush(rgb(22, 39, 65));
+    FillRect(hdc, &rc, nav);
+    DeleteObject(nav);
+    GetClientRect(hwnd, &mut rc);
     let bar = RECT {
-        left: 16,
-        top: 152,
-        right: rc.right - 16,
-        bottom: 172,
+        left: 204,
+        top: 100,
+        right: rc.right - 20,
+        bottom: 105,
     };
     let bg = CreateSolidBrush(rgb(226, 232, 240));
     FillRect(hdc, &bar, bg);
@@ -1197,9 +1237,35 @@ unsafe extern "system" fn main_proc(
 ) -> LRESULT {
     match msg {
         WM_COMMAND => {
+            // Do not reacquire GUI mutex on EN_CHANGE from log refresh.
+            if wparam >> 16 != 0 || loword(wparam) == ID_LOG_EDIT {
+                return 0;
+            }
             let id = loword(wparam);
             handle_command(hwnd, id);
             0
+        }
+        WM_GETMINMAXINFO => {
+            let limits = &mut *(lparam as *mut MINMAXINFO);
+            limits.ptMinTrackSize = POINT { x: 754, y: 508 };
+            0
+        }
+        WM_SIZE => {
+            if wparam != SIZE_MINIMIZED as usize {
+                arrange(hwnd);
+            }
+            0
+        }
+        WM_DRAWITEM => draw_button(lparam),
+        WM_CTLCOLORSTATIC => {
+            let dc = wparam as HDC;
+            let id = GetDlgCtrlID(lparam as HWND) as usize;
+            let side = id == 1200;
+            let bg = if side { rgb(22, 39, 65) } else if id == ID_LOG_EDIT { rgb(255, 255, 255) } else { rgb(240, 244, 249) };
+            SetTextColor(dc, if side { rgb(255, 255, 255) } else { rgb(29, 52, 80) });
+            SetBkColor(dc, bg);
+            SetDCBrushColor(dc, bg);
+            GetStockObject(DC_BRUSH) as isize
         }
         WM_TIMER => {
             if wparam == TIMER_ID {
@@ -1243,149 +1309,156 @@ unsafe extern "system" fn main_proc(
     }
 }
 
+const ACTIONS: [(usize, &str); 9] = [
+    (ID_CREATE_GROUP, "Tạo nhóm"),
+    (ID_JOIN_GROUP, "Tham gia nhóm"),
+    (ID_ADD_FOLDER, "Thêm thư mục"),
+    (ID_VERIFY, "Kiểm tra thay đổi"),
+    (ID_CONFLICTS, "Xử lý xung đột"),
+    (ID_BACKUP, "Bản sao lưu"),
+    (ID_LOG, "Mở nhật ký"),
+    (ID_SETTINGS, "Cài đặt"),
+    (ID_LEAVE, "Rời nhóm"),
+];
+
+unsafe fn ui_font(bold: bool) -> usize {
+    static NORMAL: OnceLock<usize> = OnceLock::new();
+    static TITLE: OnceLock<usize> = OnceLock::new();
+    let slot = if bold { &TITLE } else { &NORMAL };
+    *slot.get_or_init(|| {
+        CreateFontW(
+            if bold { -17 } else { -14 },
+            0, 0, 0, if bold { 600 } else { 400 },
+            0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr(),
+        ) as usize
+    })
+}
+
+unsafe fn draw_button(param: LPARAM) -> LRESULT {
+    let item = &*(param as *const windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT);
+    let dc = item.hDC;
+    let primary = item.CtlID == ID_SYNC as u32;
+    let pressed = item.itemState & 1 != 0;
+    let disabled = item.itemState & 4 != 0;
+    let bg = match (primary, disabled, pressed) {
+        (true, true, _) => rgb(215, 224, 236),
+        (true, false, true) => rgb(20, 67, 170),
+        (true, false, false) => rgb(28, 91, 207),
+        (false, _, true) => rgb(54, 87, 135),
+        _ => rgb(32, 54, 85),
+    };
+    let brush = CreateSolidBrush(bg);
+    let mut rc = item.rcItem;
+    FillRect(dc, &rc, brush);
+    DeleteObject(brush);
+    let old = SelectObject(dc, ui_font(false) as HGDIOBJ);
+    SetBkColor(dc, bg);
+    SetTextColor(dc, match (primary, disabled) {
+        (true, true) => rgb(75, 95, 123),
+        (false, true) => rgb(151, 172, 200),
+        _ => rgb(255, 255, 255),
+    });
+    let label = wide(&get_text(item.hwndItem));
+    DrawTextW(dc, label.as_ptr(), -1, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if item.itemState & 16 != 0 {
+        DrawFocusRect(dc, &rc);
+    }
+    SelectObject(dc, old);
+    1
+}
+
+unsafe fn arrange(hwnd: HWND) {
+    let mut r: RECT = std::mem::zeroed();
+    GetClientRect(hwnd, &mut r);
+    let w = (r.right - 224).max(500);
+    let h = (r.bottom - 224).max(188);
+    let half = (w - 16) / 2;
+    let top = 146;
+    let grid = h / 2;
+    let bottom = top + grid + 10;
+    let conflicts = (h / 5).max(44);
+    let log = bottom + conflicts + 32;
+    let place = |id: usize, x, y, width, height| {
+        let control = GetDlgItem(hwnd, id as i32);
+        if !control.is_null() {
+            MoveWindow(control, x, y, width, height, 1);
+        }
+    };
+    place(1200, 16, 21, 164, 26);
+    for (i, (id, _)) in ACTIONS.iter().enumerate() {
+        place(*id, 12, 64 + i as i32 * 42, 160, 35);
+    }
+    place(ID_SYNC, r.right - 196, 18, 176, 40);
+    place(ID_STATUS, 204, 16, w - 188, 24);
+    place(ID_GROUP, 204, 44, w - 188, 20);
+    place(ID_PROGRESS, 204, 73, w, 21);
+    place(1201, 204, 119, half, 23);
+    place(1202, 220 + half, 119, half, 23);
+    place(ID_DEVICES, 204, top, half, grid);
+    place(ID_FOLDERS, 220 + half, top, w - half - 16, grid);
+    place(1203, 204, bottom, w, 22);
+    place(ID_CONFLICT_LIST, 204, bottom + 23, w, conflicts);
+    place(1204, 204, log, w, 22);
+    place(ID_LOG_EDIT, 204, log + 23, w, r.bottom - log - 38);
+}
+
 fn create_children(hwnd: HWND) -> Result<(), String> {
     unsafe {
-        // Dong trang thai
-        child(
-            hwnd,
-            "STATIC",
-            "Sẵn sàng",
-            WS_VISIBLE,
-            16,
-            10,
-            860,
-            24,
-            ID_STATUS,
-        );
-        child(hwnd, "STATIC", "", 0, 16, 38, 860, 20, ID_GROUP);
-        // Nut dong bo lon
-        child(
-            hwnd,
-            "BUTTON",
-            "ĐỒNG BỘ TẤT CẢ MÁY",
-            BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
-            16,
-            68,
-            320,
-            64,
-            ID_SYNC,
-        );
-        // Nhom chiuc nang
-        let row1 = [
-            (ID_CREATE_GROUP, "Tạo nhóm"),
-            (ID_JOIN_GROUP, "Tham gia nhóm"),
-            (ID_ADD_FOLDER, "Thêm thư mục"),
-            (ID_VERIFY, "Kiểm tra thay đổi"),
-            (ID_SETTINGS, "Cài đặt"),
-        ];
-        let row2 = [
-            (ID_BACKUP, "Backup"),
-            (ID_CONFLICTS, "Xung đột"),
-            (ID_LOG, "Mở log"),
-            (ID_LEAVE, "Rời nhóm"),
-        ];
-        for (i, (id, text)) in row1.iter().enumerate() {
-            child(
-                hwnd,
-                "BUTTON",
-                text,
-                BS_PUSHBUTTON as u32 | WS_TABSTOP,
-                352 + i as i32 * 143,
-                68,
-                137,
-                30,
-                *id,
-            );
+        let add = |class, text, style, id| {
+            let c = child(hwnd, class, text, style, 0, 0, 1, 1, id);
+            if c.is_null() {
+                return Err(format!("Không tạo được điều khiển {id}"));
+            }
+            if (1200..=1204).contains(&id) || id == ID_STATUS {
+                SendMessageW(c, WM_SETFONT, ui_font(true), 0);
+            }
+            Ok(())
+        };
+        for (id, title) in [
+            (1200, "Supra LAN Sync"),
+            (1201, "Thiết bị trong nhóm"),
+            (1202, "Thư mục trên máy"),
+            (1203, "Xung đột"),
+            (1204, "Nhật ký hoạt động"),
+            (ID_STATUS, ""),
+            (ID_GROUP, ""),
+            (ID_PROGRESS, ""),
+        ] {
+            add("STATIC", title, 0x4000 | 0x80, id)?;
         }
-        for (i, (id, text)) in row2.iter().enumerate() {
-            child(
-                hwnd,
-                "BUTTON",
-                text,
-                BS_PUSHBUTTON as u32 | WS_TABSTOP,
-                352 + i as i32 * 143,
-                102,
-                137,
-                30,
-                *id,
-            );
+        for (id, title) in ACTIONS.into_iter().chain([(ID_SYNC, "Đồng bộ tất cả máy")]) {
+            add("BUTTON", title, BS_OWNERDRAW as u32 | WS_TABSTOP, id)?;
         }
-        child(hwnd, "STATIC", "", 0, 16, 132, 860, 18, ID_PROGRESS);
-        // Nhan cot
-        child(
-            hwnd,
-            "STATIC",
-            "Thiết bị trong nhóm",
-            0,
-            16,
-            176,
-            420,
-            18,
-            0,
-        );
-        child(
-            hwnd,
-            "STATIC",
-            "Thư mục đồng bộ trên máy này",
-            0,
-            456,
-            176,
-            420,
-            18,
-            0,
-        );
-        child(
-            hwnd,
-            "LISTBOX",
-            "",
-            WS_VSCROLL | WS_BORDER | LBS_NOTIFY as u32,
-            16,
-            198,
-            420,
-            150,
-            ID_DEVICES,
-        );
-        child(
-            hwnd,
-            "LISTBOX",
-            "",
-            WS_VSCROLL | WS_BORDER | LBS_NOTIFY as u32,
-            456,
-            198,
-            420,
-            150,
-            ID_FOLDERS,
-        );
-        child(hwnd, "STATIC", "Xung đột cần xử lý", 0, 16, 356, 860, 18, 0);
-        child(
-            hwnd,
-            "LISTBOX",
-            "",
-            WS_VSCROLL | WS_BORDER | LBS_NOTIFY as u32,
-            16,
-            378,
-            860,
-            70,
-            ID_CONFLICT_LIST,
-        );
-        child(hwnd, "STATIC", "Nhật ký hoạt động", 0, 16, 454, 860, 18, 0);
-        child(
-            hwnd,
-            "EDIT",
-            "",
-            WS_VSCROLL
-                | WS_BORDER
-                | ES_MULTILINE as u32
-                | ES_READONLY as u32
-                | ES_AUTOVSCROLL as u32,
-            16,
-            476,
-            860,
-            170,
-            ID_LOG_EDIT,
-        );
+        for id in [ID_DEVICES, ID_FOLDERS, ID_CONFLICT_LIST] {
+            add("LISTBOX", "", WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT as u32, id)?;
+            SendMessageW(GetDlgItem(hwnd, id as i32), LB_SETHORIZONTALEXTENT, 1300, 0);
+        }
+        add("EDIT", "", WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32 | ES_AUTOVSCROLL as u32, ID_LOG_EDIT)?;
+        arrange(hwnd);
         Ok(())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ACTION: std::cell::Cell<Option<fn(HWND)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+#[test]
+fn windows_modal_captures_live_unicode_and_discards_cancel() {
+    let fields = [("Tên", "", false), ("Mã", "", true)];
+    TEST_ACTION.with(|a| a.set(Some(|h| unsafe {
+        set_text(GetDlgItem(h, 100), "Nhóm Hưng Yên");
+        set_text(GetDlgItem(h, 101), "test-123");
+        PostMessageW(h, WM_COMMAND, 1, 0);
+    })));
+    let values = prompt_form(null_mut(), "Test", &fields).unwrap();
+    assert_eq!(values, ["Nhóm Hưng Yên", "test-123"]);
+    TEST_ACTION.with(|a| a.set(Some(|h| unsafe {
+        PostMessageW(h, WM_COMMAND, 2, 0);
+    })));
+    assert!(prompt_form(null_mut(), "Test", &fields).is_none());
 }
 
 /// Mo GUI va chay vong lap message cho den khi nguoi dung thoat.
@@ -1436,11 +1509,11 @@ pub fn run_gui() -> Result<(), String> {
             0,
             cls.as_ptr(),
             title.as_ptr(),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            900,
-            690,
+            980.min(GetSystemMetrics(SM_CXSCREEN)),
+            680.min(GetSystemMetrics(SM_CYSCREEN) - 44),
             null_mut(),
             null_mut(),
             hinst,
@@ -1463,8 +1536,8 @@ pub fn run_gui() -> Result<(), String> {
             h_conflicts: get(ID_CONFLICT_LIST),
             h_log: get(ID_LOG_EDIT),
             last_seq: u64::MAX,
-            last_dev_sig: String::new(),
-            last_folder_sig: String::new(),
+            last_dev_sig: "-".into(),
+            last_folder_sig: "-".into(),
             last_conflict_sig: String::new(),
             tray_added: false,
             exiting: false,
@@ -1477,6 +1550,7 @@ pub fn run_gui() -> Result<(), String> {
         }
         SetTimer(hwnd, TIMER_ID, 1000, None);
         let _ = with_gui(|g| refresh_gui(g));
+        ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

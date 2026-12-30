@@ -1,6 +1,6 @@
 [package]
 name = "supra-lan-sync"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 rust-version = "1.85"
 description = "Supra LAN Sync - dong bo du lieu LAN ngang hang, ma hoa, kiem tra toan ven BLAKE3 cho Windows"
