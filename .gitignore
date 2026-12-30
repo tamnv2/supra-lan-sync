@@ -1,0 +1,9 @@
+/target/
+**/*.rs.bk
+*.pdb
+/installer/Output/
+/installer/*.exe
+/dist/
+.env
+*.log
+/bench-out/

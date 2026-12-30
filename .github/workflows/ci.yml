@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    name: Windows x64 — fmt, clippy, test, build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo (bounded)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --locked --lib
+
+      - name: Integration tests
+        run: cargo test --locked --tests
+
+      - name: Build debug (Windows native GUI + CLI)
+        run: cargo build --locked
+
+      - name: Standalone benchmark harness (small fixture 8 MB)
+        shell: pwsh
+        run: |
+          $exe = "target\debug\SupraLANSync.exe"
+          & $exe --version
+          & $exe --bench 8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Security / dependency audit (advisory, non-blocking)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          cargo install cargo-audit --locked --version 0.21.0
+          cargo audit
+
+      - name: Upload debug test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-logs
+          path: |
+            target/debug/SupraLANSync.exe
+          retention-days: 3
+          if-no-files-found: ignore
