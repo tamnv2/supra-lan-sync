@@ -664,7 +664,7 @@ impl NodeInner {
         let cfg = self.config_snapshot();
         let group = cfg.group.clone();
         let key = self.group_key_copy();
-        let node = self.clone();
+        let node = self;
         let lookup = move |gid: &str, dev: &str| -> Result<[u8; 32], String> {
             match (&group, key) {
                 (Some(g), Some(k)) if g.group_id == gid => {
@@ -695,10 +695,7 @@ impl NodeInner {
             if self.stop.load(Ordering::Relaxed) {
                 break;
             }
-            let frame = match ch.recv_frame() {
-                Ok(f) => f,
-                Err(e) => return Err(e),
-            };
+            let frame = ch.recv_frame()?;
             match frame {
                 Frame::Ctrl(ctrl) => {
                     if ctrl.is_notification() {

@@ -1,0 +1,198 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v1.0.0"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (must match Cargo.toml version, e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  release-windows:
+    name: Windows x64 release build + installer + GitHub Release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Resolve and validate release tag
+        id: ver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $meta = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $tag.StartsWith("v")) { throw "Tag must start with v (got: $tag)" }
+          if ($tag -ne "v$meta") { throw "Tag $tag does not match Cargo.toml version $meta" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$meta" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing $tag (version $meta)"
+
+      - name: Install pinned Rust stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo (bounded)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-release-
+            ${{ runner.os }}-cargo-
+
+      - name: Formatting check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests (unit + integration) before packaging
+        run: cargo test --locked
+
+      - name: Build release binary (x64, locked)
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Stage application files for installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dist = "dist\app"
+          if (Test-Path dist) { Remove-Item -Recurse -Force dist }
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "target\x86_64-pc-windows-msvc\release\SupraLANSync.exe" "$dist\SupraLANSync.exe"
+          Copy-Item README.md, CHANGELOG.md "$dist\" -ErrorAction SilentlyContinue
+          if (Test-Path docs) { Copy-Item docs "$dist\docs" -Recurse }
+          if (Test-Path LICENSE) { Copy-Item LICENSE "$dist\" }
+          Copy-Item "target\x86_64-pc-windows-msvc\release\SupraLANSync.exe" "dist\SupraLANSync.exe"
+          Get-Item "$dist\SupraLANSync.exe" | Select-Object FullName, Length
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          choco install innosetup --version=6.4.3 -y --no-progress
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          Write-Host "ISCC: $iscc"
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\supra-lan-sync.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with code $LASTEXITCODE" }
+          Get-ChildItem dist -Filter "*.exe" | Select-Object FullName, Length
+
+      - name: Smoke-test release binary (version + benchmark 8 MB)
+        shell: pwsh
+        run: |
+          & "dist\SupraLANSync.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "dist\SupraLANSync.exe" --bench 8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Generate SHA-256 and release manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $version = "${{ steps.ver.outputs.version }}"
+          $installer = "dist\SupraLANSync_Setup_$version.exe"
+          $rawExe = "dist\SupraLANSync.exe"
+          if (-not (Test-Path $installer)) { throw "Missing installer $installer" }
+          $hInstaller = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+          $hExe = (Get-FileHash $rawExe -Algorithm SHA256).Hash.ToLower()
+          $sizeInstaller = (Get-Item $installer).Length
+          $sizeExe = (Get-Item $rawExe).Length
+          $lines = @(
+            "$hInstaller  SupraLANSync_Setup_$version.exe"
+            "$hExe  SupraLANSync.exe"
+          )
+          Set-Content -Path "dist\SHA256SUMS.txt" -Value $lines -Encoding ascii
+          $manifest = [ordered]@{
+            name          = "Supra LAN Sync"
+            version       = $version
+            tag           = $tag
+            commit        = "${{ github.sha }}"
+            built_at_utc  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            workflow_run  = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            platform      = "windows-x64"
+            signed        = $false
+            code_signing  = "none (unsigned installer; SmartScreen warning expected)"
+            artifacts     = @(
+              [ordered]@{ file = "SupraLANSync_Setup_$version.exe"; sha256 = $hInstaller; bytes = $sizeInstaller; kind = "inno-setup-installer" }
+              [ordered]@{ file = "SupraLANSync.exe"; sha256 = $hExe; bytes = $sizeExe; kind = "portable-exe" }
+            )
+            source        = [ordered]@{ repository = "${{ github.repository }}"; commit = "${{ github.sha }}" }
+          }
+          $manifest | ConvertTo-Json -Depth 6 | Set-Content -Path "dist\release-manifest.json" -Encoding utf8
+          Get-Content "dist\SHA256SUMS.txt"
+          Get-Content "dist\release-manifest.json"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SupraLANSync-${{ steps.ver.outputs.tag }}-windows-x64
+          path: |
+            dist/SupraLANSync_Setup_*.exe
+            dist/SupraLANSync.exe
+            dist/SHA256SUMS.txt
+            dist/release-manifest.json
+          retention-days: 90
+
+      - name: Publish GitHub Release (unsigned installer)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $version = "${{ steps.ver.outputs.version }}"
+          $notes = @"
+          Supra LAN Sync $version (Windows 10/11 x64) - unsigned build
+
+          Artifacts:
+          - SupraLANSync_Setup_$version.exe (Inno Setup installer, unsigned)
+          - SupraLANSync.exe (portable executable)
+          - SHA256SUMS.txt, release-manifest.json
+
+          IMPORTANT - NOT CODE-SIGNED
+          This installer is UNSIGNED. Windows SmartScreen may warn about an unknown publisher.
+          Verify the SHA-256 in SHA256SUMS.txt before running. Status: READY_FOR_FIELD_TEST (not field-verified).
+          "@
+          $notes | Set-Content -Path "dist\release-notes.md" -Encoding utf8
+          $exists = $false
+          try { gh release view $tag --repo "${{ github.repository }}" *> $null; $exists = $true } catch { $exists = $false }
+          if ($exists) {
+            gh release upload $tag "dist\SupraLANSync_Setup_$version.exe" "dist\SupraLANSync.exe" "dist\SHA256SUMS.txt" "dist\release-manifest.json" --repo "${{ github.repository }}" --clobber
+            gh release edit $tag --repo "${{ github.repository }}" --title "Supra LAN Sync $version" --notes-file "dist\release-notes.md"
+          } else {
+            gh release create $tag "dist\SupraLANSync_Setup_$version.exe" "dist\SupraLANSync.exe" "dist\SHA256SUMS.txt" "dist\release-manifest.json" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Supra LAN Sync $version" --notes-file "dist\release-notes.md"
+          }
