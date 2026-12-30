@@ -20,6 +20,21 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  audit:
+    name: Audit Cargo.lock
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd
+        with:
+          tool: cargo-audit
+          fallback: none
+      - run: cargo audit --version
+      - run: cargo audit
+
   windows:
     name: Windows x64 — fmt, clippy, test, build
     runs-on: windows-latest
@@ -80,13 +95,6 @@ jobs:
           & $exe --version
           & $exe --bench 8
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Security / dependency audit (advisory, non-blocking)
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          cargo install cargo-audit --locked --version 0.21.0
-          cargo audit
 
       - name: Upload debug test logs on failure
         if: failure()

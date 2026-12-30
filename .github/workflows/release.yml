@@ -3,14 +3,14 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: [".github/releases/v1.0.1"]
+    paths: [".github/releases/v1.0.2"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (must match Cargo.toml version, e.g. v1.0.1)"
+        description: "Release tag (must match Cargo.toml version, e.g. v1.0.2)"
         required: true
-        default: "v1.0.1"
+        default: "v1.0.2"
         type: string
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.0.1 -Raw).Trim() }
+          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.0.2 -Raw).Trim() }
           $meta = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if (-not $tag.StartsWith("v")) { throw "Tag must start with v (got: $tag)" }
           if ($tag -ne "v$meta") { throw "Tag $tag does not match Cargo.toml version $meta" }
@@ -69,6 +69,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-release-
             ${{ runner.os }}-cargo-
+
+      - name: Install dependency scanner
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd
+        with:
+          tool: cargo-audit
+          fallback: none
+      - name: Verify Cargo.lock against RustSec
+        run: cargo audit
 
       - name: Formatting check
         run: cargo fmt --all -- --check
@@ -193,6 +201,7 @@ jobs:
           $notes = @"
           Supra LAN Sync $version (Windows 10/11 x64) - unsigned build
 
+          Thay thế v1.0.1. Nâng cấp SQLite, kiểm tra RustSec bắt buộc trước khi phát hành.
           Cập nhật tất cả máy cùng lúc. Giao thức v2 yêu cầu máy điều phối trực tuyến khi phát hành phiên mới.
           Sửa lỗi mất nội dung khi bấm OK, bố cục co giãn, đồng bộ nhiều thư mục và bảo vệ file cục bộ.
           Chưa nghiệm thu trên 3 máy vật lý với 54 GB. Xem docs/PROJECT_STATUS.md.

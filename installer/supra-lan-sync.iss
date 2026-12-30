@@ -1,9 +1,9 @@
-; Supra LAN Sync 1.0.1 — Inno Setup script (unsigned installer)
+; Supra LAN Sync 1.0.2 — Inno Setup script (unsigned installer)
 ; Build: ISCC.exe installer\supra-lan-sync.iss
 ; Expects SupraLANSync.exe in ..\dist\app\ (copied by release workflow / scripts\package.ps1)
 
 #define MyAppName "Supra LAN Sync"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "Supra LAN Sync"
 #define MyAppExeName "SupraLANSync.exe"
 #define MyAppId "{{7E1E6F4B-5C0D-4D0B-9A6E-5F1C2B7A9D10}"
