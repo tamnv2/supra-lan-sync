@@ -1,6 +1,6 @@
-# Giao thức mạng — Supra LAN Sync v1.0.0
+# Giao thức mạng — Supra LAN Sync v1.0.1
 
-`PROTOCOL_VERSION = 1`. Mọi thay đổi không tương thích phải tăng số phiên bản này và từ chối handshake khác phiên bản.
+`PROTOCOL_VERSION = 2`. Mọi thay đổi không tương thích phải tăng số phiên bản này và từ chối handshake khác phiên bản.
 
 ## Cổng & vận chuyển
 
@@ -47,11 +47,11 @@ Tất cả số nguyên nhiều byte dùng **big-endian**.
 ```json
 {
   "t": "ClientHello",
-  "protocol": 1,
+  "protocol": 2,
   "group_id": "<16 hex>",
   "device_id": "<uuid>",
   "device_name": "<tối đa 64 ký tự>",
-  "app_version": "1.0.0",
+  "app_version": "1.0.1",
   "revision": 0,
   "eph_pub": "<base64 32 byte X25519>",
   "nonce": "<base64 16 byte ngẫu nhiên>"
@@ -94,11 +94,11 @@ client_confirm = AEAD(handshake_key, nonce(ctx="...client-confirm-nonce"), aad=m
 | Handshake | `ClientHello`, `ServerHello`, `ClientConfirm` | Thiết lập kênh |
 | Cơ bản | `Ping`, `Pong` | Đo kết nối |
 | Thông tin | `InfoReq`, `InfoResp` | Revision, digest, tên nhóm |
-| Phiên | `SessionAvail`, `ListSessions`, `SessionsResp`, `GetSession`, `SessionDetailResp`, `AnnounceSession` | Liệt kê/lấy chi tiết phiên |
+| Phiên | `SessionAvail`, `ListSessions`, `SessionsResp`, `GetSession`, `SessionDetailResp` | Liệt kê/lấy chi tiết phiên |
 | Manifest | `GetManifest`, `ManifestPage` | Tải manifest theo trang |
 | File | `FetchFile`, `FileStart`, `FileEnd`, `FileError`, `Cancel...` | Truyền file theo luồng (có offset để resume) |
 | Báo cáo | `ReportSync` | Máy đích báo trạng thái nhận phiên |
-| Khóa | `RequestLock`, `LockResp`, `CancelLock`, `Takeover` | Cấp khóa coordinator, fencing epoch |
+| Khóa | `RequestLock`, `LockResp`, `CancelLock`, `ReserveRevision` | Cấp khóa coordinator, fencing epoch |
 | Lỗi | `Error` | Lỗi chung |
 
 Mọi payload được kiểm tra kích thước và trường bắt buộc; JSON lạ/không đúng biến thể → `Error` hoặc đóng kết nối.
@@ -115,7 +115,7 @@ Beacon JSON:
   "device_name": "...",
   "tcp_port": 47812,
   "revision": 3,
-  "protocol": 1
+  "protocol": 2
 }
 ```
 
@@ -126,7 +126,7 @@ Beacon JSON:
 ## Mô hình phiên & revision
 
 - `revision` là số nguyên tăng đơn điệu bắt đầu từ 1, gắn với `manifest` toàn cục (tất cả Folder ID).
-- `manifest_digest = BLAKE3(canonical_json(entries))` (xem `model::manifest_digest`).
+- `manifest_digest = BLAKE3(canonical binary entries)` (xem `model::manifest_digest`).
 - `SessionInfo`: `session_id`, `group_id`, `revision`, `base_revision`, `source_device`, `manifest_digest`, `status`, `total_bytes`, `change_count`, `created_at`, `token`, `coordinator_epoch`.
 - `Change`: `{ folder_id, path, kind: upsert|delete, entry? }`.
 - Máy mới có revision cục bộ 0 hoặc không có manifest nền → nhận **baseline** ở `target_rev` (toàn bộ file).
@@ -137,8 +137,10 @@ Beacon JSON:
 
 - `RequestLock { group_id, base_revision, source_device, epoch, ... }` → coordinator `try_grant_lock` (tuần tự trong SQLite).
 - `LockResp { granted, session_id, revision, token, epoch, reason?, coordinator_id? }`.
-- `AnnounceSession`/`Takeover` lan truyền epoch mới; máy chỉ chấp nhận epoch ≥ epoch đã biết.
-- Token/epoch kiểm tra khi commit phiên; epoch cũ bị từ chối → không split-brain.
+- Máy gửi yêu cầu `ReserveRevision`. Điều phối viên xác minh thiết bị, token, thời hạn và phiên nền. Sau khi lưu số phiên đã dành trong SQLite, điều phối viên phản hồi `Pong`.
+- Không tự bầu máy khác khi mất kết nối. Nếu máy gửi bị hỏng sau khi dành phiên và trước khi ghi nhận, hệ thống có thể dừng chờ. Không tự xóa dữ liệu để bỏ khóa.
+- Khi bỏ lỡ nhiều phiên hoặc danh sách thay đổi lớn, máy nhận tải manifest theo trang và tính chênh lệch từ phiên đã xác minh gần nhất.
+- Bản 1.0.0 dùng giao thức 1 nên phải nâng cấp đồng bộ các máy. Mã ghép nhóm SLS1 vẫn giữ nguyên định dạng.
 
 ## Giới hạn & timeout
 
@@ -149,5 +151,5 @@ Beacon JSON:
 
 ## Tương thích
 
-- `InfoResp` có `group_name` (mặc định rỗng nếu thiếu) để tương thích tiến/lùi trong v1.
+- `InfoResp` có `group_name` (mặc định rỗng nếu thiếu) để tương thích tiến/lùi trong v2.
 - Mọi thay đổi cấu trúc frame, khóa dẫn xuất, kiểu `Control` bắt buộc tăng `PROTOCOL_VERSION`.

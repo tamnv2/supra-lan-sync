@@ -1,3 +1,20 @@
+## 1.0.1 • Windows x64
+
+- Đọc giá trị Unicode trước khi đóng hộp thoại. Sửa tạo nhóm, nhập mã, thêm thư mục, cài đặt và khôi phục.
+- Bố cục co giãn, thanh thao tác bên trái, sửa tên và bộ lọc khi nhấp đúp thư mục.
+- Dừng khi quét thiếu dữ liệu, gặp khóa Git hoặc phát hiện dữ liệu nền cục bộ khác biệt. Tải và xác minh trước khi thay thế. Kiểm tra giới hạn sao lưu khi khôi phục.
+- Đọc USN từng file trên Windows khi có thể, băm lại nếu thiếu bằng chứng, bỏ ghi cache không đổi. Gộp các phiên bị bỏ lỡ và nhận thư mục mới.
+- Giao thức 2 yêu cầu nâng cấp mọi máy và giữ máy điều phối trực tuyến khi gửi. Giới hạn firewall của bộ cài vào mạng Private, LocalSubnet và hai cổng mặc định.
+- Kiểm thử Win32 trên GitHub Actions. Chưa ký số, chưa nghiệm thu thực địa.
+
+### Phạm vi nghiệm thu
+
+Xem kết quả Windows và manifest phát hành trên GitHub Actions. Bài kiểm thử giao diện chạy trực tiếp EXE với cấu hình tạm. Kiểm tra các điều khiển ở 754×508, 900×690 và 1280×720, nhập tên nhóm tiếng Việt rồi kiểm tra cấu hình đã lưu. Các bài tích hợp mạng dùng loopback.
+
+Chưa xác nhận đầy đủ đặc tả. Còn thiếu nghiệm thu LAN thật 54 GB, đo CPU/RAM và DPI nhiều màn hình, chuyển điều phối an toàn sau sự cố, thay mã và thu hồi thiết bị toàn nhóm, điều khiển tạm dừng/hủy phiên trực tiếp, hỗ trợ đầy đủ metadata NTFS và kiểm tra cập nhật tích hợp. Nếu máy gửi mất kết nối ngay khi dành phiên, các máy có thể phải chờ khôi phục. Chưa chứng minh phục hồi mọi thời điểm mất điện. Không dùng lần đầu trên dữ liệu duy nhất.
+
+## Hồ sơ lịch sử của bản 1.0.0
+
 # Trạng thái dự án — Supra LAN Sync
 
 - **Phiên bản:** 1.0.0

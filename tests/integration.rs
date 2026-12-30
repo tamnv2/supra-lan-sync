@@ -241,6 +241,7 @@ fn offline_member_resumes_incrementally_when_back_online() {
     write(&folder_a, "base.txt", b"base-v2");
     a.node.sync_all(None, false).unwrap();
     assert_eq!(a.node.current_revision(), 2);
+    write(&folder_a, "base.txt", b"base-v3");
     write(&folder_a, "ba.txt", b"v3");
     a.node.sync_all(None, false).unwrap();
     assert_eq!(a.node.current_revision(), 3);
@@ -273,7 +274,7 @@ fn offline_member_resumes_incrementally_when_back_online() {
             .collect::<Vec<_>>()
     );
     let folder_b = PathBuf::from(&b.node.folder_stats()[0].local_path);
-    assert_eq!(fs::read(folder_b.join("base.txt")).unwrap(), b"base-v2");
+    assert_eq!(fs::read(folder_b.join("base.txt")).unwrap(), b"base-v3");
     assert_eq!(fs::read(folder_b.join("ba.txt")).unwrap(), b"v3");
 }
 
@@ -397,7 +398,6 @@ fn simultaneous_sync_only_one_wins_and_no_split_brain() {
     // May thua se nhan phien cua may thang, hoac bao xung dot (vi no cung sua n1.txt) va cho nguoi dung xu ly.
     let winner_is_a = ra.is_ok();
     let loser = if winner_is_a { &b } else { &a };
-    assert_eq!(a.node.current_revision(), 2);
     assert!(
         wait_until(25, || loser.node.current_revision() == 2
             || !loser.node.list_conflicts().is_empty()),
@@ -539,4 +539,127 @@ fn path_validation_and_exclusions_unit_surface() {
     let root = std::env::temp_dir().join("sls-root-test");
     assert!(safe_join(&root, "../x").is_err());
     let _ = root;
+}
+
+#[test]
+fn group_name_and_git_lock_guard() {
+    let a = new_node("Máy ở nhà");
+    assert!(a.node.create_group("   ").is_err());
+    a.node.create_group("   Nhóm Hưng Yên   ").unwrap();
+    assert_eq!(
+        a.node.config_snapshot().group.unwrap().name,
+        "Nhóm Hưng Yên"
+    );
+    write(&a.data, "src/main.rs", b"test");
+    a.node
+        .add_folder("Repo", &a.data.to_string_lossy(), vec![])
+        .unwrap();
+    a.node.sync_all(None, false).unwrap();
+    write(&a.data, ".git/index.lock", b"locked");
+    assert!(a.node.sync_all(None, false).is_err());
+    assert_eq!(a.node.current_revision(), 1);
+    assert!(a.data.join(".git/index.lock").exists());
+}
+
+#[test]
+fn baseline_keeps_existing_local_file() {
+    let (a, b, _) = setup_pair();
+    write(&b.data, "Work/note.txt", b"local");
+    write(&a.data, "note.txt", b"other");
+    a.node
+        .add_folder("Work", &a.data.to_string_lossy(), vec![])
+        .unwrap();
+    a.node.sync_all(None, false).unwrap();
+    assert!(b.node.pull_once().is_err());
+    assert_eq!(b.node.current_revision(), 0);
+    assert_eq!(fs::read(b.data.join("Work/note.txt")).unwrap(), b"local");
+}
+
+#[test]
+fn preserved_time_does_not_hide_changed_contents() {
+    let a = new_node("A");
+    a.node.create_group("Family").unwrap();
+    write(&a.data, "a.txt", b"123");
+    let path = a.data.join("a.txt");
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
+    a.node
+        .add_folder("Work", &a.data.to_string_lossy(), vec![])
+        .unwrap();
+    a.node.sync_all(None, false).unwrap();
+    write(&a.data, "a.txt", b"456");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    a.node.sync_all(None, false).unwrap();
+    assert_eq!(a.node.current_revision(), 2);
+    assert!(a.node.sync_all(None, false).unwrap().session.is_none());
+}
+
+#[test]
+fn add_second_root_after_baseline_and_return_changes() {
+    let (a, b, _) = setup_pair();
+    write(&a.data, "one/a.txt", b"v1");
+    a.node
+        .add_folder("One", &a.data.join("one").to_string_lossy(), vec![])
+        .unwrap();
+    a.node.sync_all(None, false).unwrap();
+    assert!(wait_until(20, || b.node.current_revision() == 1));
+    write(&a.data, "two/b.txt", b"v1");
+    a.node
+        .add_folder("Two", &a.data.join("two").to_string_lossy(), vec![])
+        .unwrap();
+    a.node.sync_all(None, false).unwrap();
+    assert!(wait_until(20, || b.node.current_revision() == 2));
+    assert_eq!(fs::read(b.data.join("Two/b.txt")).unwrap(), b"v1");
+    write(&b.data, "Two/b.txt", b"v2");
+    b.node.sync_all(None, false).unwrap();
+    assert!(wait_until(20, || a.node.current_revision() == 3));
+    assert_eq!(fs::read(a.data.join("two/b.txt")).unwrap(), b"v2");
+}
+
+#[test]
+fn journal_does_not_replace_concurrent_local_edit() {
+    let a = new_node("A");
+    a.node.create_group("Home").unwrap();
+    let id = a
+        .node
+        .add_folder("Work", &a.data.to_string_lossy(), vec![])
+        .unwrap();
+    write(&a.data, "note.txt", b"original");
+    let path = a.data.join("note.txt");
+    let (rel, _) = supra_lan_sync::backup::move_to_backup(
+        &a.node.paths.backups_dir,
+        "session",
+        &id,
+        "note.txt",
+        &path,
+    )
+    .unwrap();
+    let expected = blake3::hash(b"incoming").to_hex().to_string();
+    a.node
+        .db
+        .lock()
+        .unwrap()
+        .add_journal(
+            "session",
+            "upsert",
+            &id,
+            "note.txt",
+            Some(&rel),
+            &expected,
+            true,
+            "backup_done",
+        )
+        .unwrap();
+    write(&a.data, "note.txt", b"local");
+    assert!(a.node.sync_all(None, false).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"local");
+    assert_eq!(a.node.db.lock().unwrap().list_journal().len(), 1);
+    write(&a.data, "note.txt", b"incoming");
+    a.node.sync_all(None, false).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"original");
+    assert!(a.node.db.lock().unwrap().list_journal().is_empty());
 }

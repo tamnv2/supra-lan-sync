@@ -49,12 +49,6 @@ enum ApplyOutcome {
     Conflict(usize),
 }
 
-struct ApplyUndo {
-    target: PathBuf,
-    backup_rel: Option<String>,
-    created_kind: Option<EntryKind>,
-}
-
 fn clear_readonly(p: &Path) {
     if let Ok(md) = fs::symlink_metadata(p) {
         let mut perms = md.permissions();
@@ -102,7 +96,7 @@ impl NodeInner {
             st.speed_bps = 0.0;
             st.eta_sec = None;
         });
-        let res = self.pull_core();
+        let res = self.recover_journal().and_then(|_| self.pull_core());
         self.syncing.store(false, Ordering::SeqCst);
         match &res {
             Ok(r) => match r.outcome.as_str() {
@@ -191,6 +185,21 @@ impl NodeInner {
                 "không có máy nào trong nhóm online",
             ));
         }
+        if let Some((_, _, peer)) = remotes.iter().find(|(_, _, p)| {
+            p.device_id == p.coordinator_id
+                && !p.coordinator_id.is_empty()
+                && (group.coordinator_id.is_empty() || group.coordinator_id == p.device_id)
+        }) {
+            if group.coordinator_id.is_empty() {
+                self.update_config(|cfg| {
+                    if let Some(g) = cfg.group.as_mut() {
+                        g.coordinator_id = peer.coordinator_id.clone();
+                        g.coordinator_epoch = peer.coordinator_epoch;
+                        g.name = peer.group_name.clone();
+                    }
+                })?;
+            }
+        }
         let mut target_rev = local_rev;
         let mut providers: Vec<(String, u16, u64)> = Vec::new();
         for (ip, port, info) in &remotes {
@@ -211,7 +220,7 @@ impl NodeInner {
 
         // Thu xep chuoi phien tang dan neu co the
         let mut chain: Option<Vec<SessionInfo>> = None;
-        if local_rev > 0 && target_rev - local_rev <= 500 {
+        if local_rev > 0 && target_rev - local_rev == 1 {
             let (pip, pport, _) = providers[0].clone();
             if let Ok(mut conn) = self.connect_addr(&pip, pport) {
                 if let Ok(Control::SessionsResp { sessions, .. }) =
@@ -223,7 +232,7 @@ impl NodeInner {
                     for s in sessions {
                         if s.revision > local_rev
                             && s.revision <= target_rev
-                            && s.status == "published"
+                            && matches!(s.status.as_str(), "published" | "completed")
                             && s.group_id == group.group_id
                         {
                             needed.entry(s.revision).or_insert(s);
@@ -245,7 +254,7 @@ impl NodeInner {
                             }
                         }
                     }
-                    if ok && !v.is_empty() {
+                    if ok && !v.is_empty() && v.iter().all(|s| s.change_count <= 512) {
                         chain = Some(v);
                     }
                 }
@@ -324,6 +333,11 @@ impl NodeInner {
         let mut out: Vec<(String, String, String)> = Vec::new();
         for folder in folders {
             let scan = self.scan_and_cache(folder, false)?;
+            let excluded = scan::ExclusionSet::new(
+                &folder.exclusions,
+                Some(&self.paths.root),
+                Path::new(&folder.local_path),
+            );
             let scan_map: HashMap<&str, &FileEntry> =
                 scan.entries.iter().map(|e| (e.path.as_str(), e)).collect();
             let mf_entries: Vec<&FileEntry> = manifest
@@ -333,6 +347,9 @@ impl NodeInner {
             let mf_map: HashMap<&str, &FileEntry> =
                 mf_entries.iter().map(|e| (e.path.as_str(), *e)).collect();
             for e in &mf_entries {
+                if excluded.is_excluded(&e.path, e.kind == EntryKind::Dir) {
+                    continue;
+                }
                 match scan_map.get(e.path.as_str()) {
                     None => out.push((
                         folder.folder_id.clone(),
@@ -375,8 +392,20 @@ impl NodeInner {
             return Err("phiên thuộc nhóm khác".into());
         }
         let detail = self.fetch_session_detail(&sinfo.session_id, providers)?;
+        self.apply_detail(sinfo, providers, detail)
+    }
+
+    fn apply_detail(
+        &self,
+        sinfo: &SessionInfo,
+        providers: &[(String, u16, u64)],
+        detail: SessionDetail,
+    ) -> Result<ApplyOutcome, String> {
+        let cfg = self.config_snapshot();
+        let cfg_group = cfg.group.clone().ok_or("Chưa tham gia nhóm")?;
         let info = detail.info.clone();
-        if info.group_id != cfg_group.group_id
+        if info.session_id != sinfo.session_id
+            || info.group_id != cfg_group.group_id
             || info.revision != sinfo.revision
             || info.base_revision != sinfo.base_revision
             || info.manifest_digest != sinfo.manifest_digest
@@ -396,7 +425,7 @@ impl NodeInner {
         let force = self
             .force_sessions
             .lock()
-            .map(|s| s.contains(&info.session_id))
+            .map(|mut s| s.remove(&info.session_id))
             .unwrap_or(false);
 
         // 1) Dung manifest moi tu manifest hien tai + changes
@@ -438,6 +467,22 @@ impl NodeInner {
         }
         // Kiem tra khong co duong dan tro ra ngoai / qua reparse point
         let mut folders: Vec<Folder> = Vec::new();
+        let missing = affected
+            .iter()
+            .any(|id| self.db.lock().unwrap().get_folder(id).is_none());
+        if missing {
+            let remote = providers
+                .iter()
+                .filter(|(_, _, rev)| *rev >= info.revision)
+                .filter_map(|(ip, port, _)| self.peer_info_at(ip, *port).ok())
+                .find(|p| {
+                    affected
+                        .iter()
+                        .all(|id| p.folders.iter().any(|f| &f.folder_id == id))
+                })
+                .ok_or("Chưa nhận được ánh xạ thư mục của phiên")?;
+            self.map_missing(&affected, &remote.folders)?;
+        }
         for fid in &affected {
             let Some(f) = self.db.lock().unwrap().get_folder(fid) else {
                 return Err(format!(
@@ -472,13 +517,29 @@ impl NodeInner {
             let Some(f) = folders.iter().find(|f| f.folder_id == ch.folder_id) else {
                 continue;
             };
+            let excluded = scan::ExclusionSet::new(
+                &f.exclusions,
+                Some(&self.paths.root),
+                Path::new(&f.local_path),
+            );
+            if excluded.is_excluded(&ch.path, false) {
+                return Err(format!("Đường dẫn bị loại trừ trên máy này: {}", ch.path));
+            }
             util::safe_join(Path::new(&f.local_path), &ch.path)?;
             util::ensure_no_reparse_ancestors(Path::new(&f.local_path), &ch.path)?;
         }
 
         // 2) Kiem tra xung dot (tru khi nguoi dung da chon nhan ban nhom)
         if !force {
-            let conflicts = self.detect_conflicts(&folders, local_rev)?;
+            let monitored: Vec<_> = self
+                .db
+                .lock()
+                .unwrap()
+                .list_folders()
+                .into_iter()
+                .filter(|f| f.enabled)
+                .collect();
+            let conflicts = self.detect_conflicts(&monitored, local_rev)?;
             if !conflicts.is_empty() {
                 let n = conflicts.len();
                 {
@@ -567,7 +628,7 @@ impl NodeInner {
 
         // 4) Ap dung voi journal + rollback
         let expires_at = now_ms() + (settings.backup_days as i64) * 24 * 3600 * 1000;
-        let mut undo: Vec<ApplyUndo> = Vec::new();
+        let backup_id = format!("{}-{}", info.session_id, util::random_hex(6));
         let mut files_done: u64 = 0;
         let mut bytes_done: u64 = 0;
         let total_files = detail.changes.len() as u64;
@@ -581,6 +642,10 @@ impl NodeInner {
             st.current_session = Some(info.session_id.clone());
             st.started_at = Some(now_ms());
         });
+        let previous: HashMap<_, _> = old_entries
+            .iter()
+            .map(|e| ((&e.folder_id, &e.path), e))
+            .collect();
         let order = sort_changes(&detail.changes);
         let device_id = cfg.device_id.clone();
         let apply_result: Result<(), String> = (|| {
@@ -591,12 +656,29 @@ impl NodeInner {
                     .ok_or("thiếu thư mục đích")?;
                 let root = Path::new(&folder.local_path);
                 let target = util::safe_join(root, &ch.path)?;
+                let check_target = || -> Result<(), String> {
+                    util::ensure_no_reparse_ancestors(root, &ch.path)?;
+                    if !force {
+                        let valid = match previous.get(&(&ch.folder_id, &ch.path)) {
+                            Some(e) if e.kind == EntryKind::File => {
+                                file_matches_hash(&target, &e.hash)
+                            }
+                            Some(_) => target.is_dir(),
+                            None => !target.try_exists().map_err(|e| e.to_string())?,
+                        };
+                        if !valid {
+                            return Err(format!("Đích đã thay đổi khi đang nhận: {}", ch.path));
+                        }
+                    }
+                    Ok(())
+                };
+                check_target()?;
                 match ch.kind {
                     ChangeKind::Delete => {
                         if let Ok(md) = fs::symlink_metadata(&target) {
                             if md.is_file() {
                                 let brel = backup::backup_rel_for(
-                                    &info.session_id,
+                                    &backup_id,
                                     &folder.folder_id,
                                     &ch.path,
                                 )?;
@@ -612,7 +694,7 @@ impl NodeInner {
                                 )?;
                                 let (actual_rel, size) = backup::move_to_backup(
                                     &self.paths.backups_dir,
-                                    &info.session_id,
+                                    &backup_id,
                                     &folder.folder_id,
                                     &ch.path,
                                     &target,
@@ -627,14 +709,12 @@ impl NodeInner {
                                     expires_at,
                                 )?;
                                 self.db.lock().unwrap().set_journal_state(jid, "done");
-                                undo.push(ApplyUndo {
-                                    target: target.clone(),
-                                    backup_rel: Some(actual_rel),
-                                    created_kind: None,
-                                });
                             } else if md.is_dir() {
                                 // Thu muc chi bi xoa khi rong (khong xoa file khong duoc dong bo ben trong)
-                                if fs::remove_dir(&target).is_ok() {
+                                fs::remove_dir(&target).map_err(|e| {
+                                    format!("Không xóa được thư mục {}: {e}", target.display())
+                                })?;
+                                {
                                     let jid = self.db.lock().unwrap().add_journal(
                                         &info.session_id,
                                         "delete_dir",
@@ -646,11 +726,6 @@ impl NodeInner {
                                         "done",
                                     )?;
                                     let _ = jid;
-                                    undo.push(ApplyUndo {
-                                        target: target.clone(),
-                                        backup_rel: None,
-                                        created_kind: Some(EntryKind::Dir),
-                                    });
                                 }
                             }
                         }
@@ -673,11 +748,6 @@ impl NodeInner {
                                         false,
                                         "done",
                                     )?;
-                                    undo.push(ApplyUndo {
-                                        target: target.clone(),
-                                        backup_rel: None,
-                                        created_kind: Some(EntryKind::Dir),
-                                    });
                                 }
                             }
                             EntryKind::File => {
@@ -697,63 +767,6 @@ impl NodeInner {
                                         target.display()
                                     ));
                                 }
-                                // Backup file cu neu co
-                                let mut backup_rel_opt: Option<String> = None;
-                                if target.is_file() {
-                                    let brel = backup::backup_rel_for(
-                                        &info.session_id,
-                                        &folder.folder_id,
-                                        &ch.path,
-                                    )?;
-                                    let jid = self.db.lock().unwrap().add_journal(
-                                        &info.session_id,
-                                        "upsert",
-                                        &folder.folder_id,
-                                        &ch.path,
-                                        Some(&brel),
-                                        &entry.hash,
-                                        true,
-                                        "pending",
-                                    )?;
-                                    let (actual_rel, size) = backup::move_to_backup(
-                                        &self.paths.backups_dir,
-                                        &info.session_id,
-                                        &folder.folder_id,
-                                        &ch.path,
-                                        &target,
-                                    )?;
-                                    self.db.lock().unwrap().add_backup(
-                                        &info.session_id,
-                                        &folder.folder_id,
-                                        &ch.path,
-                                        &actual_rel,
-                                        "replaced",
-                                        size,
-                                        expires_at,
-                                    )?;
-                                    self.db
-                                        .lock()
-                                        .unwrap()
-                                        .set_journal_state(jid, "backup_done");
-                                    undo.push(ApplyUndo {
-                                        target: target.clone(),
-                                        backup_rel: Some(actual_rel.clone()),
-                                        created_kind: None,
-                                    });
-                                    backup_rel_opt = Some(actual_rel);
-                                } else {
-                                    self.db.lock().unwrap().add_journal(
-                                        &info.session_id,
-                                        "upsert",
-                                        &folder.folder_id,
-                                        &ch.path,
-                                        None,
-                                        &entry.hash,
-                                        false,
-                                        "pending",
-                                    )?;
-                                }
-                                let _ = backup_rel_opt;
                                 // Tai file ve staging (resume neu da co)
                                 let staging =
                                     self.paths.staging_dir.join(format!("{}.part", entry.hash));
@@ -785,28 +798,61 @@ impl NodeInner {
                                         &mut on_bytes,
                                     )?;
                                 }
+                                check_target()?;
+                                // Backup file cu neu co
+                                let jid;
+                                let replacing = target.is_file();
+                                if replacing {
+                                    let brel = backup::backup_rel_for(
+                                        &backup_id,
+                                        &folder.folder_id,
+                                        &ch.path,
+                                    )?;
+                                    jid = self.db.lock().unwrap().add_journal(
+                                        &info.session_id,
+                                        "upsert",
+                                        &folder.folder_id,
+                                        &ch.path,
+                                        Some(&brel),
+                                        &entry.hash,
+                                        true,
+                                        "pending",
+                                    )?;
+                                    let (actual_rel, size) = backup::move_to_backup(
+                                        &self.paths.backups_dir,
+                                        &backup_id,
+                                        &folder.folder_id,
+                                        &ch.path,
+                                        &target,
+                                    )?;
+                                    self.db.lock().unwrap().add_backup(
+                                        &info.session_id,
+                                        &folder.folder_id,
+                                        &ch.path,
+                                        &actual_rel,
+                                        "replaced",
+                                        size,
+                                        expires_at,
+                                    )?;
+                                    self.db
+                                        .lock()
+                                        .unwrap()
+                                        .set_journal_state(jid, "backup_done");
+                                } else {
+                                    jid = self.db.lock().unwrap().add_journal(
+                                        &info.session_id,
+                                        "upsert",
+                                        &folder.folder_id,
+                                        &ch.path,
+                                        None,
+                                        &entry.hash,
+                                        false,
+                                        "pending",
+                                    )?;
+                                }
                                 self.place_staged_file(&staging, &target)?;
                                 let _ = fs::remove_file(&staging);
-                                if backup_rel_opt.is_none() {
-                                    undo.push(ApplyUndo {
-                                        target: target.clone(),
-                                        backup_rel: None,
-                                        created_kind: Some(EntryKind::File),
-                                    });
-                                }
-                                // danh dau journal done (moi row cua path nay)
-                                {
-                                    let db = self.db.lock().unwrap();
-                                    for row in db.list_journal() {
-                                        if row.session_id == info.session_id
-                                            && row.folder_id == folder.folder_id
-                                            && row.path == ch.path
-                                            && row.state != "done"
-                                        {
-                                            db.set_journal_state(row.id, "done");
-                                        }
-                                    }
-                                }
+                                self.db.lock().unwrap().set_journal_state(jid, "done");
                                 files_done += 1;
                                 if let Ok(mut st) = self.status.lock() {
                                     st.files_done = files_done;
@@ -834,12 +880,7 @@ impl NodeInner {
         })();
 
         if let Err(e) = apply_result {
-            self.rollback_undo(undo);
-            let _ = self
-                .db
-                .lock()
-                .unwrap()
-                .delete_journal_session(&info.session_id);
+            self.recover_journal()?;
             self.db.lock().unwrap().upsert_target(
                 &info.session_id,
                 &device_id,
@@ -854,18 +895,13 @@ impl NodeInner {
             ));
         }
         // 5) Commit revision
-        if let Err(e) =
+        let commit =
             self.db
                 .lock()
                 .unwrap()
-                .commit_applied_revision(&detail, &new_entries, &device_id)
-        {
-            self.rollback_undo(undo);
-            let _ = self
-                .db
-                .lock()
-                .unwrap()
-                .delete_journal_session(&info.session_id);
+                .commit_applied_revision(&detail, &new_entries, &device_id);
+        if let Err(e) = commit {
+            self.recover_journal()?;
             return Err(format!(
                 "ghi nhận revision mới thất bại (đã khôi phục trạng thái cũ): {e}"
             ));
@@ -880,59 +916,36 @@ impl NodeInner {
         Ok(ApplyOutcome::Applied)
     }
 
-    fn rollback_undo(&self, undo: Vec<ApplyUndo>) {
-        for u in undo.into_iter().rev() {
-            if let Some(brel) = &u.backup_rel {
-                if u.target.exists() {
-                    remove_file_force(&u.target);
-                }
-                if let Err(e) =
-                    backup::restore_from_backup(&self.paths.backups_dir, brel, &u.target)
-                {
-                    logging::error(
-                        "rollback",
-                        &format!(
-                            "không khôi phục được {} từ backup {}: {e}",
-                            u.target.display(),
-                            brel
-                        ),
-                    );
-                }
-            } else if let Some(kind) = u.created_kind {
-                match kind {
-                    EntryKind::File => remove_file_force(&u.target),
-                    EntryKind::Dir => {
-                        let _ = fs::remove_dir(&u.target);
-                    }
-                }
-            }
-        }
-    }
-
     fn place_staged_file(&self, staging: &Path, target: &Path) -> Result<(), String> {
         let parent = target
             .parent()
             .ok_or("đường dẫn đích không có thư mục cha")?;
         fs::create_dir_all(parent)
             .map_err(|e| format!("không tạo được thư mục {}: {e}", parent.display()))?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+            let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+            let src = wide(staging);
+            let dst = wide(target);
+            if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), 0) } != 0 {
+                return Ok(());
+            }
+            if target.try_exists().map_err(|e| e.to_string())? {
+                return Err(format!(
+                    "Đích đã được tạo trong lúc nhận: {}",
+                    target.display()
+                ));
+            }
+        }
         let tmp = parent.join(format!(".sls-tmp-{}", util::random_hex(6)));
         backup::copy_file_buffered(staging, &tmp, backup::COPY_BUF)?;
-        if target.exists() {
-            if target.is_dir() {
-                let _ = fs::remove_file(&tmp);
-                return Err(format!("đích {} là thư mục", target.display()));
-            }
-            clear_readonly(target);
-        }
-        match fs::rename(&tmp, target) {
-            Ok(_) => Ok(()),
-            Err(e) => {
-                let _ = fs::remove_file(&tmp);
-                Err(format!(
-                    "thay thế file đích thất bại (file có thể đang bị khóa): {e}"
-                ))
-            }
-        }
+        // A new file at the destination belongs to the user. Never replace it.
+        let result = fs::hard_link(&tmp, target)
+            .map_err(|e| format!("Không tạo được file đích an toàn {}: {e}", target.display()));
+        let _ = fs::remove_file(&tmp);
+        result
     }
 
     // ------------------------------------------------------------------
@@ -1014,7 +1027,7 @@ impl NodeInner {
                     size,
                     hash,
                 }) => {
-                    if rid != id || size != entry.size || hash != entry.hash {
+                    if started || rid != id || size != entry.size || hash != entry.hash {
                         return Err("nguồn không khớp kích thước/hash".into());
                     }
                     if let Some(parent) = staging.parent() {
@@ -1064,7 +1077,7 @@ impl NodeInner {
                     if offset != written {
                         return Err("thứ tự chunk sai".into());
                     }
-                    if written + data.len() as u64 > entry.size {
+                    if data.is_empty() || data.len() as u64 > entry.size.saturating_sub(written) {
                         return Err("dữ liệu vượt kích thước file".into());
                     }
                     {
@@ -1134,8 +1147,8 @@ impl NodeInner {
                         break;
                     }
                     match next {
-                        Some(n) => after = Some(n),
-                        None => break,
+                        Some(n) if after.as_ref().is_none_or(|prev| prev < &n) => after = Some(n),
+                        _ => return Err("Trang manifest không tiến tới".into()),
                     }
                 }
                 Control::Error { message } => return Err(message),
@@ -1143,6 +1156,71 @@ impl NodeInner {
             }
         }
         Ok((entries, folders, digest))
+    }
+
+    fn map_missing(
+        &self,
+        folder_ids: &BTreeSet<String>,
+        folders_meta: &[FolderInfo],
+    ) -> Result<(), String> {
+        let cfg = self.config_snapshot();
+        let join_root = cfg
+            .join_root
+            .clone()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| util::documents_dir().join("SupraLANSync"));
+        for fid in folder_ids {
+            if fid.len() != 16 || !fid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Mã thư mục không hợp lệ".into());
+            }
+            if self.db.lock().unwrap().get_folder(fid).is_some() {
+                continue;
+            }
+            let meta = folders_meta.iter().find(|f| &f.folder_id == fid);
+            let name = meta
+                .map(|f| f.name.clone())
+                .unwrap_or_else(|| format!("Thư mục {}", fid.chars().take(6).collect::<String>()));
+            let base_name = util::sanitize_name(&name);
+            util::validate_rel_path(&base_name)?;
+            crate::sync::validate_sync_root(&join_root)?;
+            let mut dir_path = join_root.join(&base_name);
+            let mut n = 1;
+            loop {
+                let known = self.db.lock().unwrap().list_folders();
+                if known.iter().any(|f| {
+                    crate::db::folders_overlap(&f.local_path, &join_root.to_string_lossy())
+                        && Path::new(&f.local_path).components().count()
+                            <= join_root.components().count()
+                }) {
+                    return Err("Thư mục nhận nằm trong một thư mục đã đồng bộ".into());
+                }
+                let exists = known.iter().any(|f| {
+                    crate::db::folders_overlap(&f.local_path, &dir_path.to_string_lossy())
+                });
+                if !exists {
+                    break;
+                }
+                n += 1;
+                dir_path = join_root.join(format!("{base_name}-{n}"));
+            }
+            util::ensure_no_reparse_ancestors(
+                &join_root,
+                &dir_path.file_name().unwrap().to_string_lossy(),
+            )?;
+            fs::create_dir_all(&dir_path)
+                .map_err(|e| format!("không tạo được thư mục nền {}: {e}", dir_path.display()))?;
+            self.db.lock().unwrap().add_folder(
+                fid,
+                &name,
+                &dir_path.to_string_lossy(),
+                meta.map(|m| m.exclusions.as_slice()).unwrap_or_default(),
+            )?;
+            self.push_event(
+                "INFO",
+                &format!("Đã tạo ánh xạ thư mục '{}' → {}", name, dir_path.display()),
+            );
+        }
+        Ok(())
     }
 
     fn baseline_core(
@@ -1192,49 +1270,87 @@ impl NodeInner {
         for f in &folders_meta {
             folder_ids.insert(f.folder_id.clone());
         }
-        let cfg = self.config_snapshot();
-        let join_root = cfg
-            .join_root
-            .clone()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| util::documents_dir().join("SupraLANSync"));
-        for fid in &folder_ids {
-            if self.db.lock().unwrap().get_folder(fid).is_some() {
-                continue;
+        let mut seen = BTreeSet::new();
+        for e in &entries {
+            util::validate_rel_path(&e.path)?;
+            if !seen.insert((&e.folder_id, e.path.to_lowercase())) {
+                return Err("Trùng đường dẫn Windows trong manifest".into());
             }
-            let meta = folders_meta.iter().find(|f| &f.folder_id == fid);
-            let name = meta
-                .map(|f| f.name.clone())
-                .unwrap_or_else(|| format!("Thư mục {}", &fid[..fid.len().min(6)]));
-            let base_name = util::sanitize_name(&name);
-            let mut dir_path = join_root.join(&base_name);
-            let mut n = 1;
-            loop {
-                let exists = self
-                    .db
-                    .lock()
-                    .unwrap()
-                    .get_folder_by_path(&dir_path.to_string_lossy())
-                    .is_some()
-                    || self.db.lock().unwrap().list_folders().iter().any(|f| {
-                        crate::db::folders_overlap(&f.local_path, &dir_path.to_string_lossy())
-                    });
-                if !exists {
-                    break;
+        }
+        self.map_missing(&folder_ids, &folders_meta)?;
+        if local_rev > 0 {
+            // A peer may have edited the same path again while we were offline.
+            // Diff the last verified state directly against the final manifest.
+            let old = self.db.lock().unwrap().load_manifest(local_rev);
+            if manifest_digest(&old) != self.db.lock().unwrap().manifest_digest() {
+                return Err("Phiên nền cục bộ không toàn vẹn".into());
+            }
+            let mut prior: BTreeMap<_, _> =
+                old.iter().map(|e| ((&e.folder_id, &e.path), e)).collect();
+            let mut changes = Vec::new();
+            let mut total_bytes = 0u64;
+            for e in &entries {
+                if prior
+                    .remove(&(&e.folder_id, &e.path))
+                    .is_some_and(|prev| prev.content_eq(e))
+                {
+                    continue;
                 }
-                n += 1;
-                dir_path = join_root.join(format!("{base_name}-{n}"));
+                total_bytes = total_bytes
+                    .checked_add(e.size)
+                    .ok_or("Dung lượng không hợp lệ")?;
+                changes.push(Change {
+                    folder_id: e.folder_id.clone(),
+                    path: e.path.clone(),
+                    kind: ChangeKind::Upsert,
+                    entry: Some(e.clone()),
+                });
             }
-            fs::create_dir_all(&dir_path)
-                .map_err(|e| format!("không tạo được thư mục nền {}: {e}", dir_path.display()))?;
-            self.db
-                .lock()
-                .unwrap()
-                .add_folder(fid, &name, &dir_path.to_string_lossy(), &[])?;
-            self.push_event(
-                "INFO",
-                &format!("Đã tạo ánh xạ thư mục '{}' → {}", name, dir_path.display()),
-            );
+            for e in prior.values() {
+                changes.push(Change {
+                    folder_id: e.folder_id.clone(),
+                    path: e.path.clone(),
+                    kind: ChangeKind::Delete,
+                    entry: None,
+                });
+            }
+            let group = self.config_snapshot().group.ok_or("Chưa tham gia nhóm")?;
+            let info = SessionInfo {
+                session_id: format!("catchup-{local_rev}-{target}-{}", &digest[..16]),
+                group_id: group.group_id,
+                revision: target,
+                base_revision: local_rev,
+                source_device: source,
+                manifest_digest: digest,
+                status: "completed".into(),
+                total_bytes,
+                change_count: changes.len() as u64,
+                created_at: now_ms(),
+                token: String::new(),
+                coordinator_epoch: group.coordinator_epoch,
+            };
+            let detail = SessionDetail {
+                info: info.clone(),
+                changes,
+            };
+            return match self.apply_detail(&info, providers, detail)? {
+                ApplyOutcome::Applied => Ok(PullResult {
+                    outcome: "pulled".into(),
+                    from_revision: local_rev,
+                    to_revision: target,
+                    applied_sessions: vec![info.session_id],
+                    conflicts: 0,
+                    message: format!("Đã nhận bản cập nhật gộp {local_rev} → {target}"),
+                }),
+                ApplyOutcome::Conflict(n) => Ok(PullResult {
+                    outcome: "conflict".into(),
+                    from_revision: local_rev,
+                    to_revision: target,
+                    applied_sessions: Vec::new(),
+                    conflicts: n,
+                    message: format!("{n} xung đột khi nhận bản cập nhật gộp"),
+                }),
+            };
         }
         let relevant: Vec<Folder> = self
             .db
@@ -1247,7 +1363,10 @@ impl NodeInner {
         for f in &relevant {
             fs::create_dir_all(&f.local_path)
                 .map_err(|e| format!("không tạo được thư mục {}: {e}", f.local_path))?;
-            self.scan_and_cache(f, false)?;
+            if !f.enabled {
+                return Err(format!("Thư mục đang tạm dừng: {}", f.name));
+            }
+            self.scan_and_cache(f, true)?;
         }
         // Tinh truoc du lieu can tai (tai su dung file da giong nhau)
         let mut scan_cache: HashMap<String, HashMap<String, crate::db::ScanRow>> = HashMap::new();
@@ -1256,6 +1375,33 @@ impl NodeInner {
                 f.folder_id.clone(),
                 self.db.lock().unwrap().load_scan(&f.folder_id),
             );
+        }
+        let expected: HashMap<_, _> = entries
+            .iter()
+            .map(|e| ((&e.folder_id, &e.path), e))
+            .collect();
+        for f in &relevant {
+            let excluded = scan::ExclusionSet::new(
+                &f.exclusions,
+                Some(&self.paths.root),
+                Path::new(&f.local_path),
+            );
+            for e in entries.iter().filter(|e| e.folder_id == f.folder_id) {
+                util::validate_rel_path(&e.path)?;
+                if excluded.is_excluded(&e.path, e.kind == EntryKind::Dir) {
+                    return Err(format!("Đường dẫn bị loại trừ: {}", e.path));
+                }
+            }
+            for (path, row) in &scan_cache[&f.folder_id] {
+                if !expected
+                    .get(&(&f.folder_id, path))
+                    .is_some_and(|e| e.kind == row.kind && e.hash == row.hash && e.size == row.size)
+                {
+                    return Err(format!(
+                        "Xung đột dữ liệu nền: {path}. Giữ nguyên dữ liệu cục bộ."
+                    ));
+                }
+            }
         }
         let mut total_bytes: u64 = 0;
         let mut files_total: u64 = 0;
@@ -1267,7 +1413,9 @@ impl NodeInner {
                 .map(|r| r.hash == e.hash && r.size == e.size)
                 .unwrap_or(false);
             if !same {
-                total_bytes += e.size;
+                total_bytes = total_bytes
+                    .checked_add(e.size)
+                    .ok_or("Dung lượng không hợp lệ")?;
             }
         }
         self.set_status(|st| {
@@ -1278,13 +1426,11 @@ impl NodeInner {
             st.current_session = Some(format!("{BASELINE_SID_PREFIX}{target}"));
             st.started_at = Some(now_ms());
         });
-        let settings = cfg.settings.clone();
-        let expires_at = now_ms() + (settings.backup_days as i64) * 24 * 3600 * 1000;
         let session_id = format!("{BASELINE_SID_PREFIX}{target}");
         let mut files_done = 0u64;
         let mut bytes_done = 0u64;
         let started = Instant::now();
-        let mut replaced = 0u64;
+
         // Tao thu muc truoc
         for e in entries.iter().filter(|e| e.kind == EntryKind::Dir) {
             let Some(f) = relevant.iter().find(|f| f.folder_id == e.folder_id) else {
@@ -1324,54 +1470,19 @@ impl NodeInner {
                     target.display()
                 ));
             }
-            let mut had_backup = false;
-            if target.is_file() {
-                let brel = backup::backup_rel_for(&session_id, &f.folder_id, &e.path)?;
-                let jid = self.db.lock().unwrap().add_journal(
-                    &session_id,
-                    "upsert",
-                    &f.folder_id,
-                    &e.path,
-                    Some(&brel),
-                    &e.hash,
-                    true,
-                    "pending",
-                )?;
-                let (actual_rel, size) = backup::move_to_backup(
-                    &self.paths.backups_dir,
-                    &session_id,
-                    &f.folder_id,
-                    &e.path,
-                    &target,
-                )?;
-                self.db.lock().unwrap().add_backup(
-                    &session_id,
-                    &f.folder_id,
-                    &e.path,
-                    &actual_rel,
-                    "baseline_replace",
-                    size,
-                    expires_at,
-                )?;
-                self.db
-                    .lock()
-                    .unwrap()
-                    .set_journal_state(jid, "backup_done");
-                replaced += 1;
-                had_backup = true;
+            if target.try_exists().map_err(|e| e.to_string())? {
+                return Err(format!("Xung đột dữ liệu nền: {}", target.display()));
             }
-            if !had_backup {
-                self.db.lock().unwrap().add_journal(
-                    &session_id,
-                    "upsert",
-                    &f.folder_id,
-                    &e.path,
-                    None,
-                    &e.hash,
-                    false,
-                    "pending",
-                )?;
-            }
+            let jid = self.db.lock().unwrap().add_journal(
+                &session_id,
+                "upsert",
+                &f.folder_id,
+                &e.path,
+                None,
+                &e.hash,
+                false,
+                "pending",
+            )?;
             let staging = self.paths.staging_dir.join(format!("{}.part", e.hash));
             {
                 let st = &self.status;
@@ -1392,20 +1503,10 @@ impl NodeInner {
                 };
                 self.fetch_file_to_staging(providers, target_rev, e, &staging, &mut on_bytes)?;
             }
+            util::ensure_no_reparse_ancestors(Path::new(&f.local_path), &e.path)?;
             self.place_staged_file(&staging, &target)?;
             let _ = fs::remove_file(&staging);
-            {
-                let db = self.db.lock().unwrap();
-                for row in db.list_journal() {
-                    if row.session_id == session_id
-                        && row.folder_id == f.folder_id
-                        && row.path == e.path
-                        && row.state != "done"
-                    {
-                        db.set_journal_state(row.id, "done");
-                    }
-                }
-            }
+            self.db.lock().unwrap().set_journal_state(jid, "done");
             files_done += 1;
             if let Ok(mut st) = self.status.lock() {
                 st.files_done = files_done;
@@ -1415,17 +1516,11 @@ impl NodeInner {
             .lock()
             .unwrap()
             .commit_baseline(target, &entries, &digest, &session_id, &source)?;
-        let mut msg = format!(
+        let msg = format!(
             "Đã nhận dữ liệu nền revision {} ({} file)",
             target,
             entries.iter().filter(|e| e.kind == EntryKind::File).count()
         );
-        if replaced > 0 {
-            msg.push_str(&format!(
-                "; {} file cục bộ khác nội dung đã được sao lưu trước khi thay thế",
-                replaced
-            ));
-        }
         Ok(PullResult {
             outcome: "baseline".into(),
             from_revision: local_rev,
@@ -1534,7 +1629,13 @@ impl NodeInner {
         let expires_at = now_ms() + (cfg.settings.backup_days as i64) * 24 * 3600 * 1000;
         // Sao luu noi dung hien tai (neu co) truoc khi khoi phuc
         if target.is_file() {
-            let pre_sid = "restore-pre";
+            let current_size = target.metadata().map_err(|e| e.to_string())?.len();
+            if self.total_backup_bytes().saturating_add(current_size)
+                > cfg.settings.backup_max_mb.saturating_mul(1024 * 1024)
+            {
+                return Err("Kho sao lưu không đủ chỗ để bảo vệ file hiện tại".into());
+            }
+            let pre_sid = &format!("restore-{}", util::random_hex(12));
             let (brel, size) = backup::move_to_backup(
                 &self.paths.backups_dir,
                 pre_sid,
@@ -1587,35 +1688,8 @@ impl NodeInner {
                 }
             }
         }
-        // Gioi han tong dung luong: xoa ban cu nhat truoc
-        let max_bytes = self
-            .config_snapshot()
-            .settings
-            .backup_max_mb
-            .saturating_mul(1024 * 1024);
-        let mut total = self.db.lock().unwrap().total_backup_bytes();
-        if total > max_bytes {
-            let mut oldest = self.db.lock().unwrap().list_backups();
-            oldest.sort_by_key(|b| b.id);
-            for b in oldest {
-                if total <= max_bytes {
-                    break;
-                }
-                if in_journal.contains(&b.backup_rel) || b.id == 0 {
-                    continue;
-                }
-                if backup::remove_backup_file(&self.paths.backups_dir, &b.backup_rel).is_ok() {
-                    self.db.lock().unwrap().delete_backup(b.id);
-                    total = total.saturating_sub(b.size);
-                    removed += 1;
-                }
-            }
-        }
         if removed > 0 {
-            self.push_event(
-                "INFO",
-                &format!("Đã dọn {} bản backup hết hạn/vượt giới hạn", removed),
-            );
+            self.push_event("INFO", &format!("Đã dọn {} bản backup hết hạn", removed));
         }
         Ok(removed)
     }
@@ -1636,40 +1710,49 @@ impl NodeInner {
                 self.db.lock().unwrap().delete_journal(row.id);
                 continue;
             }
-            let folder = self.db.lock().unwrap().get_folder(&row.folder_id);
-            if let Some(f) = folder {
-                if let Ok(target) = util::safe_join(Path::new(&f.local_path), &row.path) {
-                    if let Some(brel) = &row.backup_rel {
-                        let backup_exists = util::safe_join(&self.paths.backups_dir, brel)
-                            .map(|p| p.exists())
-                            .unwrap_or(false);
-                        if backup_exists {
-                            if target.exists() {
-                                remove_file_force(&target);
-                            }
-                            if let Err(e) =
-                                backup::restore_from_backup(&self.paths.backups_dir, brel, &target)
-                            {
-                                logging::error(
-                                    "recovery",
-                                    &format!(
-                                        "không khôi phục được {} từ {}: {e}",
-                                        target.display(),
-                                        brel
-                                    ),
-                                );
-                                continue;
-                            }
-                            restored += 1;
+            let f = self
+                .db
+                .lock()
+                .unwrap()
+                .get_folder(&row.folder_id)
+                .ok_or("Thiếu ánh xạ khi phục hồi")?;
+            let root = Path::new(&f.local_path);
+            util::ensure_no_reparse_ancestors(root, &row.path)?;
+            let target = util::safe_join(root, &row.path)?;
+            if let Some(brel) = &row.backup_rel {
+                util::ensure_no_reparse_ancestors(&self.paths.backups_dir, brel)?;
+                let backup = util::safe_join(&self.paths.backups_dir, brel)?;
+                if backup.try_exists().map_err(|e| e.to_string())? {
+                    let original = scan::hash_file(&backup, backup::COPY_BUF)?.1;
+                    let exists = target.try_exists().map_err(|e| e.to_string())?;
+                    if !exists || !file_matches_hash(&target, &original) {
+                        if exists
+                            && (row.expected_hash.is_empty()
+                                || !file_matches_hash(&target, &row.expected_hash))
+                        {
+                            return Err(format!(
+                                "Có chỉnh sửa riêng sau sự cố, giữ nguyên {} và bản sao {}",
+                                target.display(),
+                                backup.display()
+                            ));
                         }
-                    } else if row.op == "upsert" && !row.had_backup && target.is_file() {
-                        if let Ok((_, h)) = scan::hash_file(&target, backup::COPY_BUF) {
-                            if h == row.expected_hash {
-                                remove_file_force(&target);
-                            }
-                        }
+                        backup::restore_from_backup(&self.paths.backups_dir, brel, &target)?;
+                        restored += 1;
                     }
+                } else if row.state != "pending" || !target.is_file() {
+                    return Err(format!("Không tìm thấy bản sao phục hồi: {brel}"));
                 }
+            } else if row.op == "upsert"
+                && !row.had_backup
+                && target.is_file()
+                && file_matches_hash(&target, &row.expected_hash)
+            {
+                clear_readonly(&target);
+                fs::remove_file(&target).map_err(|e| e.to_string())?;
+            } else if row.op == "delete_dir" {
+                fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            } else if row.op == "upsert_dir" && target.is_dir() {
+                let _ = fs::remove_dir(&target);
             }
             self.db.lock().unwrap().delete_journal(row.id);
         }

@@ -1,9 +1,9 @@
-; Supra LAN Sync 1.0.0 — Inno Setup script (unsigned installer)
+; Supra LAN Sync 1.0.1 — Inno Setup script (unsigned installer)
 ; Build: ISCC.exe installer\supra-lan-sync.iss
 ; Expects SupraLANSync.exe in ..\dist\app\ (copied by release workflow / scripts\package.ps1)
 
 #define MyAppName "Supra LAN Sync"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "Supra LAN Sync"
 #define MyAppExeName "SupraLANSync.exe"
 #define MyAppId "{{7E1E6F4B-5C0D-4D0B-9A6E-5F1C2B7A9D10}"
@@ -43,7 +43,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: checkedonce
 Name: "startmenu"; Description: "Create Start Menu shortcuts"; GroupDescription: "Shortcuts:"; Flags: checkedonce
 Name: "autostart"; Description: "Start Supra LAN Sync when I sign in (per-user, current account)"; GroupDescription: "Startup:"; Flags: unchecked
-Name: "firewall"; Description: "Open Windows Firewall for Supra LAN Sync (TCP 47812 / UDP 47811 on private + domain networks)"; GroupDescription: "Network:"; Flags: checkedonce
+Name: "firewall"; Description: "Open Windows Firewall for Supra LAN Sync (TCP 47812 / UDP 47811 on private local subnet)"; GroupDescription: "Network:"; Flags: checkedonce
 
 [Files]
 Source: "..\dist\app\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -60,9 +60,10 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: au
 
 [Run]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Supra LAN Sync"""; Flags: runhidden waituntilterminated; Tasks: firewall; StatusMsg: "Configuring Windows Firewall..."
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Supra LAN Sync"" dir=in action=allow program=""{app}\{#MyAppExeName}"" enable=yes profile=domain,private"; Flags: runhidden waituntilterminated; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Supra LAN Sync TCP"" dir=in action=allow program=""{app}\{#MyAppExeName}"" protocol=TCP localport=47812 enable=yes profile=domain,private"; Flags: runhidden waituntilterminated; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Supra LAN Sync UDP"" dir=in action=allow program=""{app}\{#MyAppExeName}"" protocol=UDP localport=47811 enable=yes profile=domain,private"; Flags: runhidden waituntilterminated; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Supra LAN Sync TCP"""; Flags: runhidden waituntilterminated; Tasks: firewall; StatusMsg: "Configuring Windows Firewall..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Supra LAN Sync UDP"""; Flags: runhidden waituntilterminated; Tasks: firewall; StatusMsg: "Configuring Windows Firewall..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Supra LAN Sync TCP"" dir=in action=allow program=""{app}\{#MyAppExeName}"" protocol=TCP localport=47812 enable=yes profile=private remoteip=localsubnet"; Flags: runhidden waituntilterminated; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Supra LAN Sync UDP"" dir=in action=allow program=""{app}\{#MyAppExeName}"" protocol=UDP localport=47811 enable=yes profile=private remoteip=localsubnet"; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

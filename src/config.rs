@@ -251,9 +251,6 @@ impl AppPaths {
         let data = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
         let tmp = self.config_file.with_extension("json.tmp");
         std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-        if self.config_file.exists() {
-            let _ = std::fs::remove_file(&self.config_file);
-        }
         std::fs::rename(&tmp, &self.config_file).map_err(|e| format!("ghi config loi: {e}"))
     }
 }

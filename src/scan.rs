@@ -67,7 +67,18 @@ impl ExclusionSet {
         let normalized = rel.replace('\\', "/");
         for part in normalized.split('/') {
             let lower = part.to_ascii_lowercase();
-            if lower == ".supra-lan-sync"
+            if matches!(
+                lower.as_str(),
+                ".git-credentials"
+                    | ".env"
+                    | ".npmrc"
+                    | ".pypirc"
+                    | "id_rsa"
+                    | "id_ed25519"
+                    | "id_ecdsa"
+                    | ".ssh"
+            ) || (lower.starts_with(".env.") && lower != ".env.example")
+                || lower == ".supra-lan-sync"
                 || lower == "$recycle.bin"
                 || lower == "system volume information"
                 || lower.starts_with(".sls-tmp-")
@@ -84,7 +95,11 @@ impl ExclusionSet {
                 return true;
             }
         }
-        if self.set.is_match(&normalized) {
+        if self.set.is_match(&normalized)
+            || normalized
+                .match_indices('/')
+                .any(|(i, _)| self.set.is_match(&normalized[..i]))
+        {
             return true;
         }
         if is_dir && self.set.is_match(format!("{normalized}/")) {
@@ -207,13 +222,67 @@ fn file_time_to_unix_ms(ft: u64) -> i64 {
 }
 
 #[cfg(windows)]
-fn meta_info(md: &std::fs::Metadata) -> MetaInfo {
+fn change_key(path: &Path) -> Option<String> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ,
+    };
+    use windows_sys::Win32::System::Ioctl::FSCTL_READ_FILE_USN_DATA;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    let file = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let handle = file.as_raw_handle();
+    let mut buf = [0u8; 4096];
+    let mut n = 0;
+    // No volume handle, no journal creation. Only consume the documented V2 record.
+    unsafe {
+        let mut basic: FILE_BASIC_INFO = std::mem::zeroed();
+        if GetFileInformationByHandleEx(
+            handle,
+            FileBasicInfo,
+            (&mut basic as *mut FILE_BASIC_INFO).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        ) == 0
+            || basic.ChangeTime == 0
+        {
+            return None;
+        }
+        if DeviceIoControl(
+            handle,
+            FSCTL_READ_FILE_USN_DATA,
+            std::ptr::null(),
+            0,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            &mut n,
+            std::ptr::null_mut(),
+        ) == 0
+            || n < 60
+            || buf[4..6] != [2, 0]
+        {
+            return None;
+        }
+        let id = u64::from_le_bytes(buf[8..16].try_into().ok()?);
+        let usn = i64::from_le_bytes(buf[24..32].try_into().ok()?);
+        if usn <= 0 || id == 0 {
+            return None;
+        }
+        Some(format!("v2:{id}:{usn}:{}", basic.ChangeTime))
+    }
+}
+
+#[cfg(windows)]
+fn meta_info(md: &std::fs::Metadata, path: &Path) -> MetaInfo {
     use std::os::windows::fs::MetadataExt;
     let mtime_ms = file_time_to_unix_ms(md.last_write_time());
     let ctime_ms = file_time_to_unix_ms(md.creation_time());
-    // volume_serial_number()/file_index() cần feature windows_by_handle chưa ổn định,
-    // nên khóa cache dựa trên kích thước + mtime + creation time (đã có trong ScanRow).
-    let file_id = String::new();
+    let file_id = change_key(path).unwrap_or_default();
     MetaInfo {
         size: md.len(),
         mtime_ms,
@@ -223,11 +292,11 @@ fn meta_info(md: &std::fs::Metadata) -> MetaInfo {
 }
 
 #[cfg(not(windows))]
-fn meta_info(md: &std::fs::Metadata) -> MetaInfo {
+fn meta_info(md: &std::fs::Metadata, _path: &Path) -> MetaInfo {
     use std::os::unix::fs::MetadataExt;
     let mtime_ms = md.mtime() * 1000 + md.mtime_nsec() / 1_000_000;
     let ctime_ms = md.ctime() * 1000 + md.ctime_nsec() / 1_000_000;
-    let file_id = format!("{}:{}", md.dev(), md.ino());
+    let file_id = format!("{}:{}:{}", md.dev(), md.ino(), md.ctime_nsec());
     MetaInfo {
         size: md.len(),
         mtime_ms,
@@ -288,56 +357,51 @@ pub fn scan_folder(
         if cancel.load(Ordering::Relaxed) {
             return Err("da huy quet".into());
         }
-        let rd = match std::fs::read_dir(&dir_abs) {
-            Ok(r) => r,
-            Err(e) => {
-                push_warning(
-                    &mut result,
-                    format!("khong doc duoc thu muc {}: {e}", dir_abs.display()),
-                    &mut warnings,
-                );
-                continue;
-            }
-        };
+        let rd = std::fs::read_dir(&dir_abs)
+            .map_err(|e| format!("Không đọc được {}: {e}", dir_abs.display()))?;
         for ent in rd {
             if cancel.load(Ordering::Relaxed) {
                 return Err("da huy quet".into());
             }
-            let ent = match ent {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-            let name = ent.file_name();
-            let name_str = name.to_string_lossy().to_string();
+            let ent = ent.map_err(|e| format!("Không đọc được mục thư mục: {e}"))?;
+            let name_str = ent
+                .file_name()
+                .into_string()
+                .map_err(|_| "Tên file không hợp lệ")?;
             let rel = if dir_rel.is_empty() {
                 name_str.clone()
             } else {
                 format!("{dir_rel}/{name_str}")
             };
             // symlink_metadata de khong di theo symlink/junction
-            let md = match std::fs::symlink_metadata(ent.path()) {
-                Ok(m) => m,
-                Err(e) => {
-                    push_warning(
-                        &mut result,
-                        format!("khong doc metadata {rel}: {e}"),
-                        &mut warnings,
-                    );
-                    continue;
-                }
-            };
+            let md = std::fs::symlink_metadata(ent.path())
+                .map_err(|e| format!("Không đọc được thông tin {rel}: {e}"))?;
             let is_dir = md.is_dir();
-            if md.file_type().is_symlink() || is_reparse_meta(&md) {
-                result.reparse_skipped += 1;
-                push_warning(
-                    &mut result,
-                    format!("bo qua symlink/junction/reparse point (khong ho tro): {rel}"),
-                    &mut warnings,
-                );
-                continue;
-            }
             if excl.is_excluded(&rel, is_dir) {
                 continue;
+            }
+            if md.file_type().is_symlink() || is_reparse_meta(&md) {
+                return Err(format!("Hãy loại trừ liên kết không hỗ trợ: {rel}"));
+            }
+            let lower = rel.to_ascii_lowercase();
+            if (lower == ".git" || lower.ends_with("/.git")) && md.is_file() {
+                return Err(format!("Cần kiểm tra ánh xạ worktree/submodule: {rel}"));
+            }
+            if lower.split('/').any(|p| p == ".git")
+                && (lower.ends_with(".lock")
+                    || matches!(
+                        name_str.as_str(),
+                        "MERGE_HEAD"
+                            | "REBASE_HEAD"
+                            | "rebase-apply"
+                            | "rebase-merge"
+                            | "gc.pid"
+                            | "CHERRY_PICK_HEAD"
+                            | "worktrees"
+                            | "alternates"
+                    ))
+            {
+                return Err(format!("Git đang bận hoặc có dữ liệu liên kết: {rel}"));
             }
             if is_dir {
                 let entry = FileEntry {
@@ -351,6 +415,25 @@ pub fn scan_folder(
                 result.entries.push(entry);
                 stack.push((ent.path(), rel));
             } else if md.is_file() {
+                if lower == ".git/config" || lower.ends_with("/.git/config") {
+                    if md.len() > 1024 * 1024 {
+                        return Err(format!("Cần kiểm tra cấu hình Git: {rel}"));
+                    }
+                    let config =
+                        std::fs::read_to_string(ent.path()).map_err(|e| format!("{rel}: {e}"))?;
+                    if config.lines().any(|line| {
+                        let line = line.trim().to_ascii_lowercase();
+                        line.starts_with("extraheader")
+                            || line.starts_with("worktree =")
+                            || line.split_once("://").is_some_and(|(_, rest)| {
+                                rest.split('/')
+                                    .next()
+                                    .is_some_and(|host| host.contains('@'))
+                            })
+                    }) {
+                        return Err(format!("Cấu hình Git có thông tin xác thực hoặc đường dẫn riêng. Kiểm tra hoặc loại trừ {rel}"));
+                    }
+                }
                 if is_secret_like(&name_str) {
                     push_warning(
                         &mut result,
@@ -358,9 +441,10 @@ pub fn scan_folder(
                         &mut warnings,
                     );
                 }
-                let mi = meta_info(&md);
+                let mi = meta_info(&md, &ent.path());
                 let cached = cache.get(&rel);
                 let reuse = !full_verify
+                    && !mi.file_id.is_empty()
                     && cached
                         .map(|c| {
                             c.kind == EntryKind::File
@@ -378,16 +462,18 @@ pub fn scan_folder(
                     result.reused_files += 1;
                     cached.map(|c| c.hash.clone()).unwrap_or_default()
                 } else {
-                    match hash_file(&ent.path(), buf_size) {
-                        Ok((_, h)) => {
-                            result.hashed_files += 1;
-                            h
-                        }
-                        Err(e) => {
-                            push_warning(&mut result, e, &mut warnings);
-                            continue;
-                        }
+                    let (size, hash) = hash_file(&ent.path(), buf_size)?;
+                    let after = std::fs::symlink_metadata(ent.path()).map_err(|e| e.to_string())?;
+                    if size != md.len()
+                        || size != after.len()
+                        || md.modified().ok() != after.modified().ok()
+                        || is_reparse_meta(&after)
+                        || mi.file_id != meta_info(&after, &ent.path()).file_id
+                    {
+                        return Err(format!("File thay đổi trong lúc quét: {rel}"));
                     }
+                    result.hashed_files += 1;
+                    hash
                 };
                 let entry = FileEntry {
                     folder_id: folder_id.to_string(),
@@ -453,6 +539,9 @@ mod tests {
             None,
             Path::new("C:\\x"),
         );
+        assert!(set.is_excluded("repo/.git-credentials", false));
+        assert!(set.is_excluded("repo/.env.local", false));
+        assert!(!set.is_excluded("repo/.env.example", false));
         assert!(set.is_excluded("target", true));
         assert!(set.is_excluded("proj/target/debug/a.o", false));
         assert!(set.is_excluded("a/b/app.log", false));
@@ -519,8 +608,10 @@ mod tests {
             64 * 1024,
         )
         .unwrap();
-        assert_eq!(res2.hashed_files, 0);
-        assert_eq!(res2.reused_files, 3);
+        let eligible = res.rows.iter().filter(|r| !r.file_id.is_empty()).count() as u64;
+        assert_eq!(res2.hashed_files, 3 - eligible);
+        assert_eq!(res2.reused_files, eligible);
+        assert_eq!(res.entries, res2.entries);
 
         // Full verify bam lai tat ca
         let res3 = scan_folder(

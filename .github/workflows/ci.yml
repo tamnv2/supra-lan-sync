@@ -61,6 +61,18 @@ jobs:
       - name: Build debug (Windows native GUI + CLI)
         run: cargo build --locked
 
+      - name: Windows UI smoke test
+        timeout-minutes: 2
+        run: ./scripts/windows-smoke.ps1 -Exe ./target/debug/SupraLANSync.exe
+
+      - name: Save isolated dashboard preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard
+          path: dashboard.png
+          retention-days: 5
+          if-no-files-found: warn
+
       - name: Standalone benchmark harness (small fixture 8 MB)
         shell: pwsh
         run: |
