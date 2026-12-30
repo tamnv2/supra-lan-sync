@@ -820,6 +820,9 @@ impl NodeInner {
                 .insert(cfg.device_id.clone(), "Đã phát hành".into());
         });
         self.notify_session_available(&info);
+        // Khóa chỉ dùng để tuần tự hóa việc phát hành phiên. Phiên đã commit xong thì
+        // nhả khóa (thông báo coordinator nếu cần) để máy khác/máy này phát hành phiên kế tiếp.
+        self.cancel_lock(&grant.session_id);
         Ok(SyncOutcome {
             status: "published".into(),
             session: Some(info),
