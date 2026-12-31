@@ -3,14 +3,14 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: [".github/releases/v1.1.0"]
+    paths: [".github/releases/v1.1.1"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (must match Cargo.toml version, e.g. v1.1.0)"
+        description: "Release tag (must match Cargo.toml version, e.g. v1.1.1)"
         required: true
-        default: "v1.1.0"
+        default: "v1.1.1"
         type: string
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.1.0 -Raw).Trim() }
+          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.1.1 -Raw).Trim() }
           $meta = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if (-not $tag.StartsWith("v")) { throw "Tag must start with v (got: $tag)" }
           if ($tag -ne "v$meta") { throw "Tag $tag does not match Cargo.toml version $meta" }
@@ -213,7 +213,7 @@ jobs:
           $notes = @"
           Supra LAN Sync $version (Windows 10/11 x64) - unsigned build
 
-          Bản 1.1.0 dùng một thư mục nguồn rõ ràng trên mỗi máy. Người dùng chủ động phát hành source push; không có reverse publishing.
+          Bản 1.1.1 bổ sung quét nhóm LAN cùng phiên bản, ghi nhận peer online và giữ thư mục nhận duy nhất.
           Máy nhận trực tuyến, đã xác thực tự động áp dụng phiên nhận một cách an toàn, kiểm tra xung đột và sao lưu dữ liệu cục bộ trước khi thay thế.
           Giao thức v3 hỗ trợ source push một thư mục và yêu cầu máy phát hành trực tuyến khi tạo phiên mới.
           Chưa nghiệm thu trên 3 máy vật lý với 54 GB. Xem docs/PROJECT_STATUS.md.

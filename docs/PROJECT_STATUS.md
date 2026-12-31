@@ -1,8 +1,14 @@
 # Trạng thái dự án — Supra LAN Sync
 
+## 1.1.1 • Quét nhóm LAN và danh sách máy online
+
+- Máy tạo nhóm phát beacon công khai trong LAN; máy chưa tham gia chỉ nhận beacon cùng phiên bản và có thể chọn ID/PIN đang online để tham gia. Máy đã tham gia ghi nhận peer cùng group và hiển thị cả máy hiện tại.
+- Profile thiếu `device_id` được tự cấp danh tính mới; rời hoặc tham gia nhóm mới không giữ lại thư mục nhận cũ nếu không chọn lại.
+- Bằng chứng build/test bản 1.1.1 chờ GitHub Actions; trạng thái vẫn `READY_FOR_FIELD_TEST` vì chưa nghiệm thu LAN thật.
+
 ## 1.1.0 • Một thư mục, nguồn gửi tường minh
 
-- `Cargo.toml` khai báo phiên bản mã nguồn `1.1.0`. Mỗi máy chỉ có một thư mục cục bộ: thêm thư mục thứ hai bị từ chối; cấu hình nhiều thư mục kế thừa bị chặn an toàn khi gửi và nhận, không tự xóa dữ liệu hay cấu hình.
+- `Cargo.toml` khai báo phiên bản mã nguồn `1.1.1`. Mỗi máy chỉ có một thư mục cục bộ: thêm thư mục thứ hai bị từ chối; cấu hình nhiều thư mục kế thừa bị chặn an toàn khi gửi và nhận, không tự xóa dữ liệu hay cấu hình.
 - Khi người dùng nguồn bấm gửi, `SessionAvail` đánh thức peer đang online để nhận an toàn. Máy nhận không tự phát hành dữ liệu cục bộ hoặc đồng bộ ngược. Máy offline lúc nguồn gửi phải được người dùng bấm nhận hoặc chạy `--pull` sau khi online.
 - UDP discovery bật mặc định cả GUI và `--headless`; `--peer IP[:PORT]` là phương án thủ công khi broadcast không khả dụng.
 - Bằng chứng tự động gồm integration test `source_push_arrives_automatically_and_second_root_is_rejected`; `cargo test --locked --no-fail-fast` đã PASS với **40 unit + 13 integration**, cùng fmt, clippy và build MSVC x64.

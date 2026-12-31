@@ -18,6 +18,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub const PEER_ONLINE_TIMEOUT_MS: i64 = 15_000;
+const PUBLIC_GROUP_ONLINE_TIMEOUT_MS: i64 = 15_000;
 const MAX_CONNECTIONS: usize = 48;
 const EVENT_RING: usize = 300;
 
@@ -32,6 +33,7 @@ pub struct NodeInner {
     pub db: Mutex<Database>,
     pub group_key: RwLock<Option<[u8; 32]>>,
     pub peers: Mutex<HashMap<String, PeerRecord>>,
+    pub public_groups: Mutex<HashMap<String, DiscoveredGroup>>,
     pub status: Mutex<RuntimeStatus>,
     pub stop: Arc<AtomicBool>,
     /// Khoa tuan tu hoa cac thao tac dong bo (sync_all / pull_once / baseline).
@@ -47,6 +49,15 @@ pub struct NodeInner {
     pub own_tcp_port: AtomicU16Wrapper,
     pub started: AtomicBool,
     pub active_conns: Arc<AtomicUsize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredGroup {
+    pub group_id: String,
+    pub name: String,
+    pub ip: String,
+    pub tcp_port: u16,
+    pub last_seen: i64,
 }
 
 /// Boc u16 trong Atomic de luu cong TCP dang lang nghe.
@@ -96,7 +107,11 @@ impl Node {
     /// Mo nut voi thu muc du lieu cho truoc (khong khoi dong mang).
     pub fn open(paths: AppPaths) -> Result<Node, String> {
         paths.ensure_dirs()?;
-        let cfg = paths.load_config()?;
+        let mut cfg = paths.load_config()?;
+        if cfg.device_id.is_empty() {
+            cfg.device_id = crate::util::random_hex(8);
+            paths.save_config(&cfg)?;
+        }
         logging::init(&paths.logs_dir, cfg.settings.debug_log);
         // Danh tinh thiet bi (khoa tinh X25519 bao ve bang DPAPI). Hien tai dung lam khoa dinh danh cuc bo.
         if !paths.identity_file.exists() {
@@ -133,6 +148,7 @@ impl Node {
             db: Mutex::new(db),
             group_key: RwLock::new(group_key),
             peers: Mutex::new(HashMap::new()),
+            public_groups: Mutex::new(HashMap::new()),
             status: Mutex::new(RuntimeStatus::default()),
             stop: Arc::new(AtomicBool::new(false)),
             sync_gate: Mutex::new(()),
@@ -371,6 +387,7 @@ impl Node {
                             magic: discovery::BEACON_MAGIC.to_string(),
                             protocol: PROTOCOL_VERSION,
                             group_id: g.group_id,
+                            group_name: g.name,
                             device_id: cfg.device_id.clone(),
                             device_name: cfg.device_name.clone(),
                             app_version: APP_VERSION.to_string(),
@@ -417,15 +434,32 @@ impl Node {
 
     fn on_beacon(node: &Node, b: Beacon, ip: IpAddr) {
         let cfg = node.config_snapshot();
-        let Some(g) = cfg.group else { return };
-        if g.group_id != b.group_id || b.device_id == cfg.device_id {
-            return;
-        }
         let ip_str = if ip.is_loopback() {
             "127.0.0.1".to_string()
         } else {
             ip.to_string()
         };
+        let Some(g) = cfg.group else {
+            if b.app_version == APP_VERSION {
+                node.public_groups.lock().unwrap().insert(
+                    b.group_id.clone(),
+                    DiscoveredGroup {
+                        group_id: b.group_id,
+                        name: b.group_name,
+                        ip: ip_str,
+                        tcp_port: b.tcp_port,
+                        last_seen: now_ms(),
+                    },
+                );
+            }
+            return;
+        };
+        if g.group_id != b.group_id
+            || b.device_id == cfg.device_id
+            || b.app_version != APP_VERSION
+        {
+            return;
+        }
         node.record_peer_seen(
             &b.device_id,
             &b.device_name,
@@ -478,7 +512,65 @@ impl NodeInner {
     }
 
     pub fn list_devices(&self) -> Vec<(PeerRecord, bool, String)> {
-        self.db.lock().unwrap().list_devices()
+        let cfg = self.config_snapshot();
+        let mut devices = self.db.lock().unwrap().list_devices();
+        if cfg.group.is_some() {
+            devices.push((
+                PeerRecord {
+                    device_id: cfg.device_id,
+                    name: cfg.device_name,
+                    ip: "127.0.0.1".into(),
+                    tcp_port: self.own_tcp_port.get(),
+                    app_version: APP_VERSION.into(),
+                    revision: self.current_revision(),
+                    last_seen: now_ms(),
+                    manual: true,
+                },
+                true,
+                "online".into(),
+            ));
+        }
+        devices.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.name.cmp(&b.0.name)));
+        devices
+    }
+
+    /// Return same-version group beacons seen recently while this node is unjoined.
+    pub fn discovered_groups(&self) -> Vec<DiscoveredGroup> {
+        let cutoff = now_ms() - PUBLIC_GROUP_ONLINE_TIMEOUT_MS;
+        let mut groups = self.public_groups.lock().unwrap();
+        groups.retain(|_, group| group.last_seen >= cutoff);
+        let mut out: Vec<_> = groups.values().cloned().collect();
+        out.sort_by(|a, b| a.group_id.cmp(&b.group_id));
+        out
+    }
+
+    /// Join a PIN group selected from discovery. Full legacy codes still need the secret.
+    pub fn join_discovered_group(
+        &self,
+        group_id: &str,
+        join_root: Option<&str>,
+    ) -> Result<(), String> {
+        if self.config_snapshot().group.is_some() {
+            return Err("máy đã thuộc một nhóm; hãy rời nhóm trước khi tham gia nhóm khác".into());
+        }
+        let id = group_id.trim();
+        if id.len() != 4 || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("nhóm phát hiện được cần mã PIN 4 chữ số để tham gia".into());
+        }
+        let discovered = self
+            .discovered_groups()
+            .into_iter()
+            .find(|group| group.group_id == id)
+            .ok_or_else(|| {
+                "nhóm không còn được phát hiện; hãy quét lại hoặc nhập mã nhóm".to_string()
+            })?;
+        let peer = format!("{}:{}", discovered.ip, discovered.tcp_port);
+        self.update_config(|cfg| {
+            if !cfg.manual_peers.iter().any(|p| p == &peer) {
+                cfg.manual_peers.push(peer.clone());
+            }
+        })?;
+        self.join_group(id, join_root)
     }
 
     pub fn list_conflicts(&self) -> Vec<ConflictRecord> {

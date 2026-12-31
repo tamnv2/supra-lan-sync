@@ -18,6 +18,8 @@ pub struct Beacon {
     pub magic: String,
     pub protocol: u32,
     pub group_id: String,
+    #[serde(default)]
+    pub group_name: String,
     pub device_id: String,
     pub device_name: String,
     pub app_version: String,
@@ -38,6 +40,7 @@ pub fn decode_beacon(data: &[u8]) -> Option<Beacon> {
         || b.protocol != PROTOCOL_VERSION
         || b.group_id.is_empty()
         || b.group_id.len() > 128
+        || b.group_name.len() > 256
         || b.device_id.is_empty()
         || b.device_id.len() > 128
         || b.device_name.len() > 256
@@ -198,6 +201,7 @@ mod tests {
             magic: BEACON_MAGIC.into(),
             protocol: PROTOCOL_VERSION,
             group_id: "abc".into(),
+            group_name: "Nhóm thử nghiệm".into(),
             device_id: "dev1".into(),
             device_name: "May A".into(),
             app_version: "1.0.0".into(),
@@ -207,6 +211,9 @@ mod tests {
         let data = encode_beacon(&b);
         let d = decode_beacon(&data).unwrap();
         assert_eq!(d.revision, 3);
+        assert_eq!(d.group_name, "Nhóm thử nghiệm");
+        let legacy = br#"{"magic":"SUPRALANSYNC1","protocol":3,"group_id":"abc","device_id":"dev1","device_name":"May A","app_version":"1.0.0","revision":3,"tcp_port":47812}"#;
+        assert_eq!(decode_beacon(legacy).unwrap().group_name, "");
         assert!(decode_beacon(b"not json").is_none());
         let mut bad = b.clone();
         bad.magic = "OTHER".into();

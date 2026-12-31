@@ -643,6 +643,19 @@ fn source_push_arrives_automatically_and_second_root_is_rejected() {
 }
 
 #[test]
+fn leaving_group_clears_receive_root() {
+    let (a, b, _) = setup_pair();
+    let old_root = b.data.to_string_lossy().to_string();
+    assert_eq!(b.node.config_snapshot().join_root.as_deref(), Some(old_root.as_str()));
+
+    b.node.leave_group().unwrap();
+    assert!(b.node.config_snapshot().join_root.is_none());
+
+    // Keep the source alive so this verifies only configuration cleanup.
+    assert!(a.node.config_snapshot().group.is_some());
+}
+
+#[test]
 fn journal_does_not_replace_concurrent_local_edit() {
     let a = new_node("A");
     a.node.create_group("Home").unwrap();

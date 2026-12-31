@@ -228,7 +228,22 @@ fn group_text(node: &Node, folders: &[FolderStats]) -> String {
             folders.len(),
             util::format_bytes(folders.iter().map(|f| f.indexed_bytes).sum())
         ),
-        None => format!("Chưa tham gia nhóm nào  •  Máy này: {}", cfg.device_name),
+        None => {
+            let groups = node.discovered_groups();
+            if groups.is_empty() {
+                format!("Chưa tham gia nhóm nào  •  Máy này: {}", cfg.device_name)
+            } else {
+                let available = groups
+                    .iter()
+                    .map(|group| format!("{} [{}]", group.name, group.group_id))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "Chưa tham gia nhóm nào  •  Máy này: {}  •  Nhóm khả dụng: {}",
+                    cfg.device_name, available
+                )
+            }
+        }
     }
 }
 
@@ -744,11 +759,16 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 );
                 return;
             }
+            let discovered = node.discovered_groups();
             let Some(v) = prompt_form(
                 hwnd,
                 "Tham gia nhóm",
                 &[
-                    ("PIN nhóm (đúng 4 chữ số):", "", false),
+                    (
+                        "PIN nhóm (đúng 4 chữ số):",
+                        discovered.first().map(|g| g.group_id.as_str()).unwrap_or(""),
+                        false,
+                    ),
                     (
                         "Thư mục nhận duy nhất (để trống = Documents\\SupraLANSync):",
                         "",
@@ -768,14 +788,17 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 );
                 return;
             }
-            match node.join_group(
-                pin,
-                if v[1].trim().is_empty() {
-                    None
-                } else {
-                    Some(v[1].trim())
-                },
-            ) {
+            let root = if v[1].trim().is_empty() {
+                None
+            } else {
+                Some(v[1].trim())
+            };
+            let result = if discovered.iter().any(|g| g.group_id == pin) {
+                node.join_discovered_group(pin, root)
+            } else {
+                node.join_group(pin, root)
+            };
+            match result {
                 Ok(()) => {
                     msg_box(
                         hwnd,

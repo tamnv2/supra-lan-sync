@@ -176,7 +176,7 @@ impl PeerRecord {
         format!("{}:{}", self.ip, self.tcp_port)
     }
     pub fn online(&self, now: i64, timeout_ms: i64) -> bool {
-        self.manual || now - self.last_seen <= timeout_ms
+        now - self.last_seen <= timeout_ms
     }
 }
 

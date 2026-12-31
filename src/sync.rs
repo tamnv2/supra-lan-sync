@@ -242,9 +242,8 @@ impl NodeInner {
                 coordinator_epoch: 0,
                 joined_at: now_ms(),
             });
-            if let Some(r) = &jr {
-                cfg.join_root = Some(r.clone());
-            }
+            // A join without an explicit root must not reuse a previous group's destination.
+            cfg.join_root = jr.clone();
         })?;
         self.peers.lock().unwrap().clear();
         // Hoc ten nhom / thong tin tu peer neu co (khong bat buoc online).
@@ -293,7 +292,10 @@ impl NodeInner {
         self.db.lock().unwrap().reset_group_data()?;
         *self.group_key.write().unwrap() = None;
         let _ = fs::remove_file(&self.paths.group_key_file);
-        self.update_config(|cfg| cfg.group = None)?;
+        self.update_config(|cfg| {
+            cfg.group = None;
+            cfg.join_root = None;
+        })?;
         self.peers.lock().unwrap().clear();
         self.refresh_status_basic();
         self.push_event("INFO", "Đã rời nhóm. Dữ liệu trên đĩa được giữ nguyên.");

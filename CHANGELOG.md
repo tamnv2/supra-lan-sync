@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 • Phát hiện nhóm LAN và danh sách máy online
+
+- Máy tạo nhóm phát beacon công khai trong LAN; máy chưa tham gia chỉ hiển thị beacon cùng phiên bản.
+- Máy tham gia nhóm tự ghi nhận peer cùng nhóm, hiển thị cả máy hiện tại, và giữ endpoint phát hiện để hoàn tất join không cần nhập IP thủ công.
+- Sửa profile thiếu `device_id` và xóa đường dẫn nhận cũ khi rời/tham gia nhóm mới.
+
 ## 1.1.0 • Một thư mục, nguồn gửi tường minh
 
 - Mỗi máy chỉ có một thư mục cục bộ. Cấu hình mới từ chối thêm thư mục thứ hai. Cấu hình kế thừa có nhiều thư mục bị chặn khi gửi **và** nhận, giữ nguyên dữ liệu để người dùng tự xử lý.

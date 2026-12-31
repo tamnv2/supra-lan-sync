@@ -1,10 +1,10 @@
-# Supra LAN Sync v1.1.0
+# Supra LAN Sync v1.1.1
 
 Đồng bộ dữ liệu **ngang hàng trong mạng LAN** cho Windows 10/11 x64 — ứng dụng desktop gốc (Rust + Win32 native, không WebView/Electron). Phiên mới chỉ được phát hành khi người dùng bấm gửi; không cloud, không VPS, không cần Internet.
 
-> **Trạng thái: `READY_FOR_FIELD_TEST`** — mã nguồn và tài liệu v1.1.0 chưa thay thế nghiệm thu thực địa trên 3 máy LAN. Bộ cài **chưa ký số (unsigned)** — Windows SmartScreen có thể cảnh báo "Unknown publisher". Xem [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+> **Trạng thái: `READY_FOR_FIELD_TEST`** — bản v1.1.1 bổ sung quét nhóm LAN cùng phiên bản nhưng chưa thay thế nghiệm thu thực địa trên 3 máy LAN. Bộ cài **chưa ký số (unsigned)** — Windows SmartScreen có thể cảnh báo "Unknown publisher". Xem [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
-## Mô hình v1.1.0: một thư mục và gửi có chủ đích
+## Mô hình v1.1.1: quét nhóm LAN, một thư mục và gửi có chủ đích
 
 Mỗi máy trong nhóm có **đúng một thư mục cục bộ**. Máy nguồn bấm **GỬI THAY ĐỔI MÁY NÀY** (hoặc `--sync`) mới phát hành phiên. Các máy đích đang online nhận thông báo rồi tự tải và áp dụng phiên một cách an toàn; việc nhận này **không** phát hành ngược các chỉnh sửa cục bộ của chúng. Máy offline tại lúc gửi phải được người dùng chủ động bấm **NHẬN TỪ MÁY KHÁC** hoặc chạy `--pull` sau khi online.
 
@@ -35,7 +35,7 @@ Tải từ [GitHub Releases](https://github.com/tamnv2/supra-lan-sync/releases):
 
 | Tệp | Mô tả |
 | --- | --- |
-| `SupraLANSync_Setup_1.1.0.exe` | Bộ cài Inno Setup (khuyên dùng), **unsigned** |
+| `SupraLANSync_Setup_1.1.1.exe` | Bộ cài Inno Setup (khuyên dùng), **unsigned** |
 | `SupraLANSync.exe` | Bản chạy trực tiếp (portable) |
 | `SHA256SUMS.txt` | Mã băm SHA-256 để kiểm tra trước khi chạy |
 | `release-manifest.json` | Manifest phát hành (phiên bản, commit, hash, ghi chú unsigned) |
@@ -43,7 +43,7 @@ Tải từ [GitHub Releases](https://github.com/tamnv2/supra-lan-sync/releases):
 Kiểm tra hash (PowerShell):
 
 ```powershell
-Get-FileHash .\SupraLANSync_Setup_1.1.0.exe -Algorithm SHA256
+Get-FileHash .\SupraLANSync_Setup_1.1.1.exe -Algorithm SHA256
 # So sánh với SHA256SUMS.txt
 ```
 
@@ -53,7 +53,7 @@ Bộ cài cho phép chọn: shortcut Desktop/Start Menu, tự khởi động cù
 
 1. Máy A: mở **Supra LAN Sync** → **Tạo nhóm** → ghi lại **PIN 4 chữ số** hiển thị.
 2. Máy A: **Thư mục đồng bộ** → chọn thư mục nguồn duy nhất. Máy B, C mỗi máy chọn một thư mục đích cục bộ duy nhất khi tham gia.
-3. Máy B, C: **Tham gia nhóm** → nhập PIN 4 chữ số → chọn thư mục đích. UDP discovery mặc định thường tìm được peer, kể cả headless; nếu broadcast bị chặn, nhập IP của peer thủ công.
+3. Máy B, C: **Tham gia nhóm** → chọn ID/PIN đang được quét trong LAN → chọn thư mục đích. Chỉ beacon từ đúng phiên bản mới được hiển thị; nếu broadcast bị chặn, nhập IP của peer thủ công.
 4. Khi B và C đang online, A bấm **GỬI THAY ĐỔI MÁY NÀY**. B và C tự nhận phiên A sau thông báo nguồn, với kiểm tra hash, staging, backup và xung đột.
 5. Việc nhận không làm B/C tự phát hành file của chúng. Chỉ khi người dùng bấm gửi trên B hoặc C thì máy đó mới trở thành nguồn. Máy nào offline lúc A gửi cần bấm **NHẬN TỪ MÁY KHÁC** hoặc chạy `--pull` khi online.
 
