@@ -22,14 +22,14 @@ Tùy chọn --headless:
   --join PIN              Tham gia nhóm bằng PIN 4 chữ số
   --root DIR              Thư mục đích khi tham gia nhóm (mặc định Documents\\SupraLANSync)
   --peer IP[:PORT]        Thêm địa chỉ máy khác (có thể lặp lại nhiều lần)
-  --add-folder TEN=DIR    Thêm thư mục đồng bộ (có thể lặp lại)
+  --add-folder TEN=DIR    Chọn thư mục đồng bộ duy nhất cho máy này
   --exclude GLOB          Loại trừ cho --add-folder kế tiếp (có thể lặp lại)
   --sync                  Bấm đồng bộ tất cả máy (chỉ chạy một lần rồi thoát)
   --pull                  Chỉ nhận phiên bản mới nhất từ máy khác rồi thoát
   --wait-rev N --timeout S  Chờ đạt revision N (giây, mặc định 30)
   --status                In trạng thái nhóm, thiết bị, thư mục
   --seconds N             Giữ tiến trình nền N giây để chờ thao tác mạng (mặc định 0)
-  --discovery             Bật phát hiện UDP broadcast (mặc định TẮT ở headless)
+  --no-discovery          Tắt phát hiện UDP broadcast (mặc định BẬT)
 ";
 
 struct Headless {
@@ -67,7 +67,7 @@ impl Default for Headless {
             timeout_sec: 30,
             status: false,
             seconds: 0,
-            discovery: false,
+            discovery: true,
         }
     }
 }
@@ -116,6 +116,7 @@ fn parse_headless(args: &[String]) -> Result<Headless, String> {
             "--status" => h.status = true,
             "--seconds" => h.seconds = next(&mut i)?.parse().map_err(|_| "seconds không hợp lệ")?,
             "--discovery" => h.discovery = true,
+            "--no-discovery" => h.discovery = false,
             other => return Err(format!("tùy chọn không hỗ trợ: {other}")),
         }
         i += 1;

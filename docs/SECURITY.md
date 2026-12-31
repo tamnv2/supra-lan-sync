@@ -1,4 +1,4 @@
-# Bảo mật — Supra LAN Sync v1.0.4
+# Bảo mật — Supra LAN Sync v1.1.0
 
 ## Mô hình mối đe dọa
 
@@ -36,6 +36,7 @@ Mọi thuật toán là chuẩn, không tự phát minh mật mã; triển khai 
 - PIN nhóm **không được ghi xuống đĩa** dưới dạng rõ; GUI chỉ hiển thị một lần khi tạo nhóm (không lưu clipboard tự động).
 - Khóa nhóm trong RAM được giữ trong `RwLock<Option<[u8;32]>>`; khóa riêng không rời khỏi tiến trình.
 - Log không bao giờ ghi mã nhóm, khóa, hay nội dung file; chỉ tên thiết bị, ID, đường dẫn tương đối, kích thước, hash rút gọn (nếu có).
+- Mỗi máy dùng một thư mục cục bộ. Cấu hình nhiều thư mục từ phiên bản cũ không bị chuyển đổi hay xóa tự động; gửi và nhận đều bị chặn để tránh áp dụng mơ hồ.
 
 ## Kiểm soát giao thức
 
@@ -70,6 +71,7 @@ Mọi thao tác ghi/xóa trên thư mục người dùng thực hiện qua:
 - Trước khi áp dụng phiên nhóm, mỗi file đích được so với manifest nền; nếu người dùng đã sửa cục bộ (hash khác nền) và phiên nhóm cũng thay đổi/xóa file → ghi `conflicts`, **không ghi đè**, không đánh dấu phiên đã áp dụng.
 - Người dùng quyết định: giữ bản cục bộ (đẩy thành phiên mới) hoặc nhận bản nhóm (bản cục bộ vào backup trước).
 - GUI hiển thị danh sách xung đột và nút xử lý.
+- Thông báo `SessionAvail` từ một nguồn đang online có thể đánh thức nhận nền, nhưng nhận nền đi qua cùng kiểm tra manifest nền, xung đột, staging, hash và backup. Nó không biến máy nhận thành nguồn hay tự phát hành dữ liệu cục bộ.
 
 ## Chống split-brain
 
@@ -83,14 +85,14 @@ Mọi thao tác ghi/xóa trên thư mục người dùng thực hiện qua:
 - SQLite dùng tham số hóa; không nối chuỗi SQL từ input.
 - Không mở cổng ra Internet: chỉ bind/accept trên LAN; firewall rule giới hạn Private/Domain.
 - Bộ cài yêu cầu admin để cài đặt/firewall; ứng dụng chạy không cần admin.
-- Không có cơ chế tự cập nhật/tải mã từ xa trong v1.0.4 (giảm bề mặt tấn công chuỗi cung ứng).
+- Không có cơ chế tự cập nhật/tải mã từ xa trong v1.1.0 (giảm bề mặt tấn công chuỗi cung ứng).
 
-## Rủi ro còn lại (chấp nhận cho v1.0.4)
+## Rủi ro còn lại (v1.1.0)
 
 1. **Chưa ký số**: installer/exe unsigned; SmartScreen cảnh báo; không có bảo đảm toàn vẹn phát hành ngoài HTTPS GitHub + SHA-256 công bố.
 2. **Chưa có UI thu hồi thiết bị/xoay mã nhóm**: API DB (`set_device_revoked`, `remove_device`, `reset_group_data`) đã có, nhưng thành viên bị lộ máy vẫn giữ khóa nhóm cho tới khi xoay mã (chưa có UI). Khuyến nghị: tạo nhóm mới nếu nghi lộ mã.
 3. **Bảo vệ khóa nhóm nghỉ bằng DPAPI CurrentUser**: nếu kẻ tấn công chạy được mã dưới cùng tài khoản người dùng, có thể lấy khóa.
-4. **Metadata lộ trong LAN**: UDP beacon để lộ `group_id`, tên thiết bị, revision, cổng TCP cho bất kỳ ai trong LAN; có thể tắt discovery và dùng IP thủ công.
+4. **Metadata lộ trong LAN**: UDP beacon mặc định để lộ `group_id`, tên thiết bị, revision, cổng TCP cho bất kỳ ai trong LAN; có thể tắt discovery và dùng IP thủ công.
 5. **Từ chối dịch vụ trong LAN**: kẻ tấn công gửi nhiều kết nối/frame rác có thể làm tốn CPU/băng thông; đã có giới hạn kích thước/timeout nhưng chưa có rate-limit theo IP toàn cục.
 6. **Chưa kiểm tra cập nhật trong app**: người dùng tự theo dõi GitHub Releases.
 7. **Chưa nghiệm thu thực địa**: các thuộc tính hiệu năng/idle được thiết kế và đo trong `--bench`/test, chưa đo trên 3 máy thật.

@@ -1,4 +1,14 @@
-## 1.0.4 • Bố cục đồng bộ thủ công
+# Trạng thái dự án — Supra LAN Sync
+
+## 1.1.0 • Một thư mục, nguồn gửi tường minh
+
+- `Cargo.toml` khai báo phiên bản mã nguồn `1.1.0`. Mỗi máy chỉ có một thư mục cục bộ: thêm thư mục thứ hai bị từ chối; cấu hình nhiều thư mục kế thừa bị chặn an toàn khi gửi và nhận, không tự xóa dữ liệu hay cấu hình.
+- Khi người dùng nguồn bấm gửi, `SessionAvail` đánh thức peer đang online để nhận an toàn. Máy nhận không tự phát hành dữ liệu cục bộ hoặc đồng bộ ngược. Máy offline lúc nguồn gửi phải được người dùng bấm nhận hoặc chạy `--pull` sau khi online.
+- UDP discovery bật mặc định cả GUI và `--headless`; `--peer IP[:PORT]` là phương án thủ công khi broadcast không khả dụng.
+- Bằng chứng tự động hiện có gồm integration test `source_push_arrives_automatically_and_second_root_is_rejected`; tài liệu này không thay thế việc chạy lại bộ test trong nhánh hiện tại.
+- **Trạng thái:** `READY_FOR_FIELD_TEST`. Chưa có biên bản nghiệm thu LAN 3 máy cho hành vi v1.1.0, vì vậy không có tuyên bố `FIELD_PASS`. Thông tin release 1.0.4 dưới đây là hồ sơ lịch sử, không phải xác nhận artifact v1.1.0.
+
+## Hồ sơ lịch sử 1.0.4 • Bố cục đồng bộ thủ công
 
 - Bản 1.0.4 thay thế bản lịch sử 1.0.2. PIN nhóm 4 chữ số giúp nhập nhanh trong mạng LAN cá nhân; mã SLS1 cũ vẫn tương thích. Vì định dạng nhóm mới thay đổi khóa, giao thức v3 từ chối node 1.0.2; cần nâng cấp toàn bộ máy trong nhóm trước khi đồng bộ. Nâng rusqlite lên 0.44.0 và libsqlite3-sys lên 0.41.0 để xử lý RUSTSEC-2026-0459. Thay chrono bằng jiff. Đồng bộ vẫn hoàn toàn thủ công: nút **Gửi thay đổi máy này** chỉ phát hành thay đổi của máy đang bấm; máy nhận phải chủ động bấm **Nhận từ máy khác** hoặc chạy `--pull`.
 - CI và bước đóng gói kiểm tra Cargo.lock bằng cargo-audit. Dừng nếu không tải hoặc không đọc được cơ sở dữ liệu cảnh báo.
@@ -23,9 +33,7 @@ Xem kết quả Windows và manifest phát hành trên GitHub Actions. Bài ki�
 
 Chưa xác nhận đầy đủ đặc tả. Còn thiếu nghiệm thu LAN thật 54 GB, đo CPU/RAM và DPI nhiều màn hình, chuyển điều phối an toàn sau sự cố, thay mã và thu hồi thiết bị toàn nhóm, điều khiển tạm dừng/hủy phiên trực tiếp, hỗ trợ đầy đủ metadata NTFS và kiểm tra cập nhật tích hợp. Nếu máy gửi mất kết nối ngay khi dành phiên, các máy có thể phải chờ khôi phục. Chưa chứng minh phục hồi mọi thời điểm mất điện. Không dùng lần đầu trên dữ liệu duy nhất.
 
-## Hồ sơ lịch sử của bản 1.0.0
-
-# Trạng thái dự án — Supra LAN Sync
+## Hồ sơ lịch sử 1.0.0 — Trạng thái dự án
 
 - **Phiên bản:** 1.0.0
 - **Repo:** https://github.com/tamnv2/supra-lan-sync (công khai)

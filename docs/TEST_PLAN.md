@@ -1,4 +1,4 @@
-# Kế hoạch kiểm thử — Supra LAN Sync v1.0.4
+# Kế hoạch kiểm thử — Supra LAN Sync v1.1.0
 
 ## 1. Nguyên tắc
 
@@ -31,7 +31,7 @@
 | # | Test | Kỳ vọng |
 | --- | --- | --- |
 | I1 | `baseline_then_incremental_sync_two_nodes` | A tạo nhóm + thư mục; phiên 1 (rev 1) baseline tới B; sửa/thêm/xóa → phiên 2 (base_rev 1, đúng số change); B nhận tăng dần; backup file bị ghi đè/xóa tồn tại; không thay đổi → `up_to_date` |
-| I2 | `three_nodes_and_late_joiner_baseline` | A, B nhận rev 1; C tham gia muộn nhận baseline rev 1; C phát hành rev 2 → A, B đều nhận |
+| I2 | `three_nodes_and_late_joiner_baseline` | A, B nhận rev 1; C tham gia muộn nhận baseline rev 1; C chỉ thành nguồn khi người dùng gửi tường minh rev 2, rồi A/B nhận |
 | I3 | `offline_member_resumes_incrementally_when_back_online` | B ngoại tuyến; A phát hành rev 2, 3; B online lại nhận đủ rev 3, nội dung đúng |
 | I4 | `local_conflict_is_detected_never_overwritten_and_can_be_resolved` | B sửa cục bộ file X; A đổi file Y → B phát hiện xung đột, **không ghi đè**, revision B giữ nguyên; `resolve_conflicts(true)` backup bản cục bộ rồi nhận bản nhóm; `restore_backup` khôi phục bản cục bộ |
 | I5 | `simultaneous_sync_only_one_wins_and_no_split_brain` | A, B bấm đồng bộ đồng thời → đúng 1 máy phát hành thành công (rev 2); sau đó hai máy hội tụ cùng revision |
@@ -42,29 +42,29 @@
 | I10 | `preserved_time_does_not_hide_changed_contents` | Nội dung thay đổi vẫn được phát hiện dù thời gian giữ nguyên |
 | I11 | `group_name_and_git_lock_guard` | Tên nhóm và khóa Git không hợp lệ làm phiên dừng an toàn |
 | I12 | `baseline_keeps_existing_local_file` | Baseline không ghi đè file cục bộ đã tồn tại |
-| I13 | `add_second_root_after_baseline_and_return_changes` | Thêm root thứ hai sau baseline và nhận thay đổi trở lại đúng |
+| I13 | `source_push_arrives_automatically_and_second_root_is_rejected` | A gửi tường minh → B đang online tự nhận revision và nội dung đúng; thêm root thứ hai bị từ chối, vẫn chỉ một thư mục; B chỉ trở thành nguồn sau lệnh gửi tường minh của B |
 
-Ghi chú: I1–I5 dùng cơ chế chờ có timeout (20–25s) để tránh flaky; các test đồng bộ dữ liệu thật qua TCP loopback và handshake mã hóa đầy đủ.
+Ghi chú: I1–I5 và I13 dùng cơ chế chờ có timeout (20–25s) để tránh flaky; các test đồng bộ dữ liệu thật qua TCP loopback và handshake mã hóa đầy đủ. Các test tự động không thay thế nghiệm thu LAN thực địa.
 
 ### 2.3 Build & công cụ
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --locked --all-targets -- -D warnings`
 - `cargo build --locked` (debug, có GUI Win32)
-- `SupraLANSync.exe --version` → `1.0.4`
+- `SupraLANSync.exe --version` → `1.1.0`
 - `SupraLANSync.exe --bench 8` → hoàn tất, in kết quả đo (không cần mạng)
 - `cargo audit` (advisory; job audit của CI và bước release **chặn** khi không tải/đọc được cơ sở dữ liệu hoặc phát hiện cảnh báo)
 
 ### 2.4 Bằng chứng kiểm tra cục bộ hiện có
 
 - Windows local (2027-01-01): `cargo test --locked --lib` — 33 passed; `cargo test --locked --tests` — 33 unit và 13 integration passed.
-- `dist\SupraLANSync.exe --bench 8` hoàn tất; `--version` in `Supra LAN Sync 1.0.4`. Các artifact trong `dist/` chỉ là bản local, chưa chứng minh CI hay GitHub Release.
+- Artifact lịch sử v1.0.4: `dist\SupraLANSync.exe --bench 8` hoàn tất; `--version` in `Supra LAN Sync 1.0.4`. Các artifact này chỉ là bản local, chưa chứng minh CI hay GitHub Release v1.1.0.
 
-### 2.5 Release workflow (khi dispatch/tag `v1.0.4`)
+### 2.5 Release workflow (khi dispatch/tag `v1.1.0`)
 
 - Chạy lại fmt/clippy/`cargo test --locked`.
 - `cargo build --release --locked --target x86_64-pc-windows-msvc`.
-- Đóng gói Inno Setup 6 → `dist\SupraLANSync_Setup_1.0.4.exe`.
+- Đóng gói Inno Setup 6 → `dist\SupraLANSync_Setup_1.1.0.exe`.
 - Smoke test: `SupraLANSync.exe --version`, `--bench 8`.
 - Sinh `SHA256SUMS.txt`, `release-manifest.json` (có `signed: false`, commit, run URL).
 - Workflow sẽ upload artifact và tạo GitHub Release công khai sau khi được dispatch/tag; tài liệu này chưa xác nhận workflow đã chạy thành công hay Release đã tồn tại.
@@ -75,10 +75,10 @@ Xem [`FIELD_ACCEPTANCE.md`](FIELD_ACCEPTANCE.md). Tóm tắt bắt buộc trên 
 
 1. Cài đặt (unsigned, chấp nhận cảnh báo SmartScreen), shortcut, firewall, autostart tùy chọn.
 2. Tạo nhóm trên A, tham gia trên B/C (mã nhóm đúng; thử mã sai bị từ chối).
-3. Baseline A→B,C; kiểm tra nội dung, thư mục rỗng, file bị loại trừ.
-4. Sửa/thêm/xóa trên B → A,C nhận tăng dần.
+3. A gửi tường minh → B,C đang online tự nhận an toàn; kiểm tra nội dung, thư mục rỗng, file bị loại trừ.
+4. Sửa/thêm/xóa trên B → chỉ sau khi người dùng B gửi tường minh thì A,C mới nhận tăng dần; B không tự phát hành sau một lần nhận.
 5. Xung đột: sửa cùng file trên B cục bộ, A phát hành thay đổi → B báo xung đột, không mất dữ liệu; xử lý cả hai hướng; khôi phục backup.
-6. Tắt B, A phát hành 2 phiên, bật B → B bắt kịp.
+6. Tắt B, A phát hành 2 phiên, bật B → người dùng B bấm nhận/`--pull`, rồi B bắt kịp.
 7. Bấm đồng bộ đồng thời A và B → chỉ một phiên mới, không split-brain.
 8. Tắt UDP discovery (hoặc mạng chặn broadcast) → thêm IP thủ công vẫn đồng bộ.
 9. Kiểm tra tài nguyên idle (CPU ~0%, RAM) và 3 chế độ hiệu năng.

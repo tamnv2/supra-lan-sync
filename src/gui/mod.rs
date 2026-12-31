@@ -367,7 +367,7 @@ fn refresh_gui(g: &mut GuiState) {
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
             }
             if folders.is_empty() {
-                let w = wide("  Chọn “Thêm thư mục” để bắt đầu");
+                let w = wide("  Chọn “Thư mục đồng bộ” để bắt đầu");
                 SendMessageW(lb, LB_ADDSTRING, 0, w.as_ptr() as isize);
             }
         }
@@ -718,7 +718,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                         .collect::<String>()
                         .to_uppercase();
                     let s = format!(
-                        "Đã tạo nhóm '{}'.\n\nPIN NHÓM (đúng 4 chữ số): {}\n\nHãy lưu PIN này an toàn và nhập PIN trên các máy muốn tham gia. Điền thư mục đích/IP nếu cần. Sau khi tham gia, bấm “NHẬN TỪ MÁY KHÁC” để tải dữ liệu; ứng dụng không tự đồng bộ.\nKhông gửi PIN qua kênh không an toàn.",
+                        "Đã tạo nhóm '{}'.\n\nPIN NHÓM (đúng 4 chữ số): {}\n\nHãy lưu PIN này an toàn và nhập PIN trên các máy muốn tham gia. Bây giờ chọn một thư mục duy nhất trên máy này, rồi bấm “GỬI THAY ĐỔI MÁY NÀY”. Máy nhận sẽ tự nhận đúng phiên bạn đã gửi nếu an toàn.\nKhông gửi PIN qua kênh không an toàn.",
                         default_name.trim(),
                         short_id
                     );
@@ -750,12 +750,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 &[
                     ("PIN nhóm (đúng 4 chữ số):", "", false),
                     (
-                        "Thư mục đích (để trống = Documents\\SupraLANSync):",
-                        "",
-                        false,
-                    ),
-                    (
-                        "IP máy trong LAN (tuỳ chọn, ví dụ 192.168.1.20:47812)",
+                        "Thư mục nhận duy nhất (để trống = Documents\\SupraLANSync):",
                         "",
                         false,
                     ),
@@ -773,20 +768,6 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 );
                 return;
             }
-            let peer = v[2].trim().to_string();
-            if !peer.is_empty() {
-                let _ = node.update_config(|c| {
-                    let (ip, port) = parse_manual_peer(&peer, c.settings.tcp_port);
-                    let s = if ip == peer {
-                        peer.clone()
-                    } else {
-                        format!("{ip}:{port}")
-                    };
-                    if !c.manual_peers.contains(&s) {
-                        c.manual_peers.push(s);
-                    }
-                });
-            }
             match node.join_group(
                 pin,
                 if v[1].trim().is_empty() {
@@ -798,7 +779,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 Ok(()) => {
                     msg_box(
                         hwnd,
-                        "Đã tham gia nhóm.\n\nNếu đây là máy mới, ứng dụng sẽ tạo thư mục đích khi cần. Hãy bấm “NHẬN TỪ MÁY KHÁC” để tải dữ liệu hoặc “GỬI THAY ĐỔI MÁY NÀY” để phát hành thay đổi của máy này. Ứng dụng không tự đồng bộ sau khi tham gia.",
+                        "Đã tham gia nhóm.\n\nMáy này dùng đúng thư mục bạn đã chọn. Khi máy nguồn bấm gửi, ứng dụng tự nhận phiên đó nếu dữ liệu cục bộ an toàn. Nếu chưa thấy máy nguồn, dùng IP thủ công trong Cài đặt.",
                         APP_NAME,
                         MB_OK | MB_ICONINFORMATION,
                     );
@@ -816,31 +797,30 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
             }
         }
         ID_ADD_FOLDER => {
+            if !node.folder_stats().is_empty() {
+                msg_box(
+                    hwnd,
+                    "Mỗi máy chỉ có một thư mục đồng bộ. Nhấp đúp thư mục hiện tại để đổi cấu hình.",
+                    APP_NAME,
+                    MB_OK | MB_ICONINFORMATION,
+                );
+                return;
+            }
             let Some(v) = prompt_form(
                 hwnd,
-                "Thêm thư mục đồng bộ",
+                "Chọn thư mục đồng bộ",
                 &[
-                    ("Tên thư mục (hiển thị):", "Tài liệu", false),
+                    ("Tên hiển thị:", "Thư mục đồng bộ", false),
                     ("Đường dẫn đầy đủ trên máy này:", "", false),
-                    (
-                        "Loại trừ (dấu ;) • Tự bỏ qua .env, .ssh và .git-credentials",
-                        "",
-                        false,
-                    ),
                 ],
             ) else {
                 return;
             };
-            let excl: Vec<String> = v[2]
-                .split(';')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            match node.add_folder(&v[0], &v[1], excl) {
-                Ok(fid) => {
+            match node.add_folder(&v[0], &v[1], vec![]) {
+                Ok(_) => {
                     msg_box(
                         hwnd,
-                        &format!("Đã thêm thư mục '{}'.\nFolder ID: {}\n\nBấm 'GỬI THAY ĐỔI MÁY NÀY' để phát hành dữ liệu lên các máy khác (chỉ khi bạn muốn).", v[0].trim(), fid),
+                        &format!("Đã chọn thư mục '{}'.\n\nBấm 'GỬI THAY ĐỔI MÁY NÀY' để gửi trạng thái máy này đến các máy khác.", v[0].trim()),
                         APP_NAME,
                         MB_OK | MB_ICONINFORMATION,
                     );
@@ -1416,7 +1396,7 @@ unsafe extern "system" fn main_proc(
 const ACTIONS: [(usize, &str); 10] = [
     (ID_CREATE_GROUP, "Tạo nhóm"),
     (ID_JOIN_GROUP, "Tham gia nhóm"),
-    (ID_ADD_FOLDER, "Thêm thư mục"),
+    (ID_ADD_FOLDER, "Thư mục đồng bộ"),
     (ID_PULL, "Nhận từ máy khác"),
     (ID_VERIFY, "Kiểm tra thay đổi"),
     (ID_CONFLICTS, "Xử lý xung đột"),
@@ -1545,7 +1525,7 @@ fn create_children(hwnd: HWND) -> Result<(), String> {
         for (id, title) in [
             (1200, "Supra LAN Sync"),
             (1201, "Thiết bị trong nhóm"),
-            (1202, "Thư mục · nhấp đúp để sửa"),
+            (1202, "Thư mục đồng bộ · nhấp đúp để sửa"),
             (1203, "Xung đột"),
             (1204, "Nhật ký hoạt động"),
             (ID_STATUS, ""),

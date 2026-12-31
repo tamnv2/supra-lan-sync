@@ -713,10 +713,13 @@ impl NodeInner {
                     self.push_event(
                         "INFO",
                         &format!(
-                            "Có phiên đồng bộ mới revision {} từ {} — hãy bấm Đồng bộ để nhận.",
+                            "Đã nhận thông báo phiên revision {} từ {} — đang nhận dữ liệu nguồn an toàn.",
                             info.revision, from_device
                         ),
                     );
+                    // A published session is an explicit source-side action. The receiver
+                    // may fetch it automatically, but never publishes its own files here.
+                    self.trigger_pull();
                 }
             }
             Control::ReportSync {

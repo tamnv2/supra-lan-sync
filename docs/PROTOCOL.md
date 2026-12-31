@@ -1,6 +1,6 @@
-# Giao thức mạng — Supra LAN Sync v1.0.4
+# Giao thức mạng — Supra LAN Sync v1.1.0
 
-`PROTOCOL_VERSION = 3`. Phiên bản 1.0.4 dùng PIN nhóm 4 chữ số, không tương thích với node 1.0.2; mọi máy trong nhóm phải nâng cấp cùng lúc. Mọi thay đổi không tương thích khác cũng phải tăng số phiên bản này và từ chối handshake khác phiên bản.
+`PROTOCOL_VERSION = 3`. Phiên bản 1.1.0 vẫn dùng PIN nhóm 4 chữ số, không tương thích với node 1.0.2; mọi máy trong nhóm phải nâng cấp cùng lúc. Mọi thay đổi không tương thích khác cũng phải tăng số phiên bản này và từ chối handshake khác phiên bản.
 
 ## Cổng & vận chuyển
 
@@ -47,11 +47,11 @@ Tất cả số nguyên nhiều byte dùng **big-endian**.
 ```json
 {
   "t": "ClientHello",
-  "protocol": 2,
+  "protocol": 3,
   "group_id": "<16 hex>",
   "device_id": "<uuid>",
   "device_name": "<tối đa 64 ký tự>",
-  "app_version": "1.0.4",
+  "app_version": "1.1.0",
   "revision": 0,
   "eph_pub": "<base64 32 byte X25519>",
   "nonce": "<base64 16 byte ngẫu nhiên>"
@@ -115,13 +115,14 @@ Beacon JSON:
   "device_name": "...",
   "tcp_port": 47812,
   "revision": 3,
-  "protocol": 2
+  "protocol": 3
 }
 ```
 
-- Gửi broadcast mỗi `BEACON_INTERVAL_SECS` = 5 giây (và unicast tới peer đã biết).
+- Gửi broadcast mỗi `BEACON_INTERVAL_SECS` = 5 giây (và unicast tới peer đã biết). Discovery bật mặc định trong GUI và `--headless`; `--no-discovery` tắt nó.
  - Bỏ qua beacon sai `magic`, sai `protocol`, thiếu hoặc quá dài `group_id`/`device_id`, metadata quá dài, port TCP bằng 0, hoặc của chính mình.
 - Beacon **không** chứa mã nhóm, khóa, hay bất kỳ bí mật nào; kẻ nghe lén chỉ biết có nhóm tồn tại và tên thiết bị (có thể tắt discovery, dùng IP thủ công).
+- Khi broadcast bị chặn, `--peer IP[:PORT]` lưu một địa chỉ TCP dự phòng; maintenance truy vấn địa chỉ này định kỳ để cập nhật trạng thái peer.
 
 ## Mô hình phiên & revision
 
@@ -132,6 +133,8 @@ Beacon JSON:
 - Máy mới có revision cục bộ 0 hoặc không có manifest nền → nhận **baseline** ở `target_rev` (toàn bộ file).
 - Máy đã có nền tảng → nhận **incremental** theo danh sách `Change`.
 - Khoảng trống revision (bỏ lỡ nhiều phiên) → nhảy tới manifest mới nhất hiện có và đồng bộ phần thiếu như baseline/incremental phù hợp.
+- Một phiên v1.1.0 chứa đúng một Folder ID. Phiên nhiều thư mục bị từ chối khi nhận; cấu hình cục bộ kế thừa có nhiều thư mục cũng bị chặn nhận/gửi, không bị xóa dữ liệu.
+- `SessionAvail` chỉ là hệ quả của một lần gửi tường minh từ nguồn. Máy nhận cùng nhóm, đang online và có revision thấp hơn được phép gọi `pull_once()` tự động; luồng này không tạo `SessionInfo`, không gửi `SessionAvail` và không phát hành thay đổi cục bộ ngược lại.
 
 ## Khóa coordinator
 

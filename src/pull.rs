@@ -162,6 +162,12 @@ impl NodeInner {
         let Some(group) = cfg.group.clone() else {
             return Ok(PullResult::simple("no_peer", 0, 0, "chưa tham gia nhóm"));
         };
+        if self.db.lock().unwrap().list_folders().len() > 1 {
+            return Err(
+                "Cấu hình cũ có nhiều thư mục. Dữ liệu vẫn được giữ nguyên; hãy chỉ giữ lại một thư mục trong cấu hình trước khi nhận."
+                    .into(),
+            );
+        }
         let local_rev = self.current_revision();
         // Thu thap thong tin cac may reachable
         let mut remotes: Vec<(String, u16, crate::node::InfoLite)> = Vec::new();
@@ -1187,12 +1193,25 @@ impl NodeInner {
         folder_ids: &BTreeSet<String>,
         folders_meta: &[FolderInfo],
     ) -> Result<(), String> {
+        if folder_ids.len() != 1 {
+            return Err(
+                "Phiên này chứa nhiều thư mục và không thể nhận theo chế độ một thư mục an toàn."
+                    .into(),
+            );
+        }
         let cfg = self.config_snapshot();
         let join_root = cfg
             .join_root
             .clone()
             .map(PathBuf::from)
             .unwrap_or_else(|| util::documents_dir().join("SupraLANSync"));
+        let known = self.db.lock().unwrap().list_folders();
+        if known.len() > 1 {
+            return Err(
+                "Cấu hình cũ có nhiều thư mục. Dữ liệu vẫn được giữ nguyên; hãy chỉ giữ lại một thư mục trong cấu hình trước khi nhận."
+                    .into(),
+            );
+        }
         for fid in folder_ids {
             if fid.len() != 16 || !fid.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err("Mã thư mục không hợp lệ".into());
@@ -1200,39 +1219,22 @@ impl NodeInner {
             if self.db.lock().unwrap().get_folder(fid).is_some() {
                 continue;
             }
+            if !known.is_empty() {
+                return Err(
+                    "Thư mục cục bộ đã được cấu hình với mã khác. Hãy rời nhóm rồi tham gia lại và chọn đúng thư mục nhận."
+                        .into(),
+                );
+            }
             let meta = folders_meta.iter().find(|f| &f.folder_id == fid);
             let name = meta
                 .map(|f| f.name.clone())
                 .unwrap_or_else(|| format!("Thư mục {}", fid.chars().take(6).collect::<String>()));
-            let base_name = util::sanitize_name(&name);
-            util::validate_rel_path(&base_name)?;
             crate::sync::validate_sync_root(&join_root)?;
-            let mut dir_path = join_root.join(&base_name);
-            let mut n = 1;
-            loop {
-                let known = self.db.lock().unwrap().list_folders();
-                if known.iter().any(|f| {
-                    crate::db::folders_overlap(&f.local_path, &join_root.to_string_lossy())
-                        && Path::new(&f.local_path).components().count()
-                            <= join_root.components().count()
-                }) {
-                    return Err("Thư mục nhận nằm trong một thư mục đã đồng bộ".into());
-                }
-                let exists = known.iter().any(|f| {
-                    crate::db::folders_overlap(&f.local_path, &dir_path.to_string_lossy())
-                });
-                if !exists {
-                    break;
-                }
-                n += 1;
-                dir_path = join_root.join(format!("{base_name}-{n}"));
-            }
-            util::ensure_no_reparse_ancestors(
-                &join_root,
-                &dir_path.file_name().unwrap().to_string_lossy(),
-            )?;
+            // The local path is chosen by this machine. Source folder IDs and names
+            // remain logical metadata and never create a nested destination folder.
+            let dir_path = join_root.clone();
             fs::create_dir_all(&dir_path)
-                .map_err(|e| format!("không tạo được thư mục nền {}: {e}", dir_path.display()))?;
+                .map_err(|e| format!("không tạo được thư mục nhận {}: {e}", dir_path.display()))?;
             self.db.lock().unwrap().add_folder(
                 fid,
                 &name,

@@ -71,6 +71,17 @@ fn pull_until<F: FnMut() -> bool>(node: &Node, timeout_secs: u64, mut condition:
     }
 }
 
+fn revision_until(node: &Node, revision: u64, timeout_secs: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    while Instant::now() < deadline {
+        if node.current_revision() == revision {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    node.current_revision() == revision
+}
+
 fn write(root: &Path, rel: &str, content: &[u8]) {
     let p = root.join(rel);
     if let Some(parent) = p.parent() {
@@ -601,25 +612,34 @@ fn preserved_time_does_not_hide_changed_contents() {
 }
 
 #[test]
-fn add_second_root_after_baseline_and_return_changes() {
+fn source_push_arrives_automatically_and_second_root_is_rejected() {
     let (a, b, _) = setup_pair();
     write(&a.data, "one/a.txt", b"v1");
     a.node
         .add_folder("One", &a.data.join("one").to_string_lossy(), vec![])
         .unwrap();
     a.node.sync_all(None, false).unwrap();
-    assert!(pull_until(&b.node, 20, || b.node.current_revision() == 1));
-    write(&a.data, "two/b.txt", b"v1");
-    a.node
-        .add_folder("Two", &a.data.join("two").to_string_lossy(), vec![])
-        .unwrap();
-    a.node.sync_all(None, false).unwrap();
-    assert!(pull_until(&b.node, 20, || b.node.current_revision() == 2));
-    assert_eq!(fs::read(b.data.join("Two/b.txt")).unwrap(), b"v1");
-    write(&b.data, "Two/b.txt", b"v2");
+    assert!(
+        revision_until(&b.node, 1, 10),
+        "Máy B phải tự nhận phiên khi A bấm gửi"
+    );
+    let folder_b = PathBuf::from(&b.node.folder_stats()[0].local_path);
+    assert_eq!(fs::read(folder_b.join("a.txt")).unwrap(), b"v1");
+
+    let second = a
+        .node
+        .add_folder("Two", &a.data.join("two").to_string_lossy(), vec![]);
+    assert!(second.is_err());
+    assert_eq!(a.node.folder_stats().len(), 1);
+
+    // B only becomes a source after its user explicitly presses Send.
+    write(&folder_b, "a.txt", b"v2");
     b.node.sync_all(None, false).unwrap();
-    assert!(pull_until(&a.node, 20, || a.node.current_revision() == 3));
-    assert_eq!(fs::read(a.data.join("two/b.txt")).unwrap(), b"v2");
+    assert!(
+        revision_until(&a.node, 2, 10),
+        "Máy A phải tự nhận phiên khi B bấm gửi"
+    );
+    assert_eq!(fs::read(a.data.join("one/a.txt")).unwrap(), b"v2");
 }
 
 #[test]

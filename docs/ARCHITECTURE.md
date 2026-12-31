@@ -1,4 +1,4 @@
-# Kiến trúc — Supra LAN Sync v1.0.4
+# Kiến trúc — Supra LAN Sync v1.1.0
 
 ## Tổng quan
 
@@ -28,9 +28,9 @@ main.rs ──► GUI Win32 (mặc định, Windows)  ──┐
 | Luồng | Vai trò |
 | --- | --- |
 | TCP accept loop | Nhận kết nối, `server_handshake`, xử lý request/notification |
-| UDP discovery loop | Gửi/nhận beacon (nếu bật), cập nhật `peers`; không tự pull |
+| UDP discovery loop | Gửi/nhận beacon (mặc định bật, kể cả headless), cập nhật `peers`; không tự phát hành phiên |
 | Maintenance loop | Dọn backup, làm mới trạng thái và thăm dò peer định kỳ; không áp dụng phiên |
-| Background pull thread | Chỉ chạy khi có `trigger_pull`/khi được đánh thức; **không** tự động phát hành phiên |
+| Background pull thread | Chạy khi nhận `SessionAvail` hợp lệ từ nguồn đang online hoặc khi người dùng gọi `--pull`; chỉ nhận an toàn, **không** tự động phát hành phiên |
 | Worker pool | Xử lý yêu cầu phục vụ file (`SendFile`) theo `max_transfer_tasks` |
 | GUI thread | Win32 message loop, timer làm mới UI (không chặn mạng) |
 
@@ -53,7 +53,13 @@ Idle: các luồng ngủ theo sự kiện/`recv_timeout`; không busy-wait.
 | `journal` | Nhật ký thao tác ghi đĩa để phục hồi sau crash |
 | `devices` | Thiết bị trong nhóm: tên, lần thấy cuối, cờ `revoked` |
 
-## Luồng đồng bộ thủ công
+## Luồng một thư mục và đồng bộ nguồn
+
+Mỗi `Node` chỉ chấp nhận một `Folder` cục bộ. Khi thêm thư mục thứ hai, cấu hình mới bị từ chối. Nếu cơ sở dữ liệu kế thừa đã chứa nhiều thư mục, cả `sync_all()` lẫn ánh xạ thư mục khi `pull` đều dừng với lỗi an toàn; mã không xóa dữ liệu hoặc cấu hình đó.
+
+Máy nguồn chỉ được tạo khi người dùng chủ động bấm **Gửi thay đổi máy này** hoặc dùng `--sync`. Một peer đang online nhận `SessionAvail` hợp lệ sẽ đặt yêu cầu `pull` nền. Worker chỉ tải và áp dụng phiên nguồn, không quét hay phát hành dữ liệu cục bộ của máy nhận. Peer offline lúc thông báo không tự bắt kịp chỉ nhờ quay lại mạng; người dùng dùng **Nhận từ máy khác** hoặc `--pull`.
+
+## Luồng gửi và nhận
 
 ```
 Người dùng bấm "Gửi thay đổi máy này" (hoặc --sync)
@@ -66,11 +72,11 @@ Người dùng bấm "Gửi thay đổi máy này" (hoặc --sync)
           fallback failover với epoch cao hơn khi coordinator offline)
        6. Tạo phiên mới (session_id, revision+1, base_revision, changes, digest, token)
        7. Ghi manifest + session vào DB, tăng revision
-       8. Gửi Notify "NewSession" tới các peer đang online (best-effort)
+        8. Gửi `SessionAvail` tới các peer đang online (best-effort)
        9. Trả SyncOutcome { status: "published", session }
 ```
 
-Sau khi có thông báo phiên, người dùng chủ động bấm "Nhận từ máy khác" hoặc chạy `--pull` → `pull_once()`:
+Sau `SessionAvail` hợp lệ, peer đang online gọi `trigger_pull()` → `pull_once()`. Người dùng vẫn có thể chủ động bấm "Nhận từ máy khác" hoặc chạy `--pull`, đặc biệt sau khi peer từng offline:
 
 ```
 pull_once()

@@ -314,6 +314,12 @@ impl NodeInner {
             .sync_gate
             .lock()
             .map_err(|_| "khóa đồng bộ bị lỗi".to_string())?;
+        if !self.db.lock().unwrap().list_folders().is_empty() {
+            return Err(
+                "Mỗi máy chỉ dùng một thư mục đồng bộ. Hãy đổi thư mục hiện có thay vì thêm thư mục khác."
+                    .into(),
+            );
+        }
         let name = name.trim();
         if name.is_empty() {
             return Err("tên thư mục không được để trống".into());
@@ -722,6 +728,12 @@ impl NodeInner {
         let cfg = self.config_snapshot();
         let group = cfg.group.clone().ok_or("chưa tạo hoặc tham gia nhóm")?;
         let all_folders = self.db.lock().unwrap().list_folders();
+        if all_folders.len() > 1 {
+            return Err(
+                "Cấu hình cũ có nhiều thư mục. Dữ liệu vẫn được giữ nguyên; hãy chỉ giữ lại một thư mục trong cấu hình trước khi gửi."
+                    .into(),
+            );
+        }
         let selected: Vec<Folder> = match &folder_ids {
             Some(ids) => {
                 if ids.is_empty() {

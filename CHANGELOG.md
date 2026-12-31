@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 • Một thư mục, nguồn gửi tường minh
+
+- Mỗi máy chỉ có một thư mục cục bộ. Cấu hình mới từ chối thêm thư mục thứ hai. Cấu hình kế thừa có nhiều thư mục bị chặn khi gửi **và** nhận, giữ nguyên dữ liệu để người dùng tự xử lý.
+- Một lần gửi tường minh từ nguồn thông báo phiên cho peer đang online; peer tự nhận phiên qua luồng kiểm tra staging, hash, backup và xung đột. Nhận tự động không phát hành file cục bộ hoặc đồng bộ ngược.
+- Khi có khác biệt cục bộ so với manifest nền, máy nhận dừng an toàn và ghi xung đột thay vì ghi đè.
+- UDP discovery bật mặc định trong GUI và `--headless`; `--peer IP[:PORT]` là phương án dự phòng khi broadcast bị chặn.
+- Trạng thái vẫn là `READY_FOR_FIELD_TEST`; chưa có tuyên bố `FIELD_PASS`.
+
 ## 1.0.4 • Bố cục và smoke test
 
 - Giữ mọi thao tác Gửi/Nhận tường minh trong cửa sổ 754×508; không còn control bị cắt.
