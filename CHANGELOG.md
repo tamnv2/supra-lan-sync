@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4 • Bố cục và smoke test
+
+- Giữ mọi thao tác Gửi/Nhận tường minh trong cửa sổ 754×508; không còn control bị cắt.
+- Smoke test Win32 xác minh đúng process mới mở, tạo nhóm PIN 4 chữ số và hỗ trợ chạy cục bộ qua `%TEMP%`.
+- Giữ nguyên giao thức v3 và luồng PIN 4 chữ số của 1.0.3.
+
 ## 1.0.3 • PIN nhóm và đồng bộ thủ công
 
 - Mã nhóm mới là PIN 4 chữ số, vẫn đọc được mã SLS1 cũ.
@@ -16,7 +22,7 @@
 - Giới hạn chunk nhận/gửi ở 256 KiB theo giao thức; thêm kiểm tra beacon protocol, metadata và cổng TCP.
 - Ràng buộc thông báo phiên, báo cáo đồng bộ và hủy khóa với peer đã xác thực; ngăn cập nhật trạng thái giả mạo.
 - Khi tải file lỗi, dọn staging và thử lại cùng peer từ đầu trước khi chuyển sang peer khác.
-- Workflow release kiểm tra phiên bản installer, hỗ trợ chạy lại release idempotent và cập nhật tài liệu hiện hành lên 1.0.3.
+- Workflow release kiểm tra phiên bản installer, hỗ trợ chạy lại release idempotent và cập nhật tài liệu hiện hành lên 1.0.4.
 
 ## 1.0.1 • Windows x64
 

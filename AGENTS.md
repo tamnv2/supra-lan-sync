@@ -1,6 +1,6 @@
 # AGENTS.md — Hướng dẫn cho cộng tác viên & agent
 
-Repo: `tamnv2/supra-lan-sync` · Ứng dụng: **Supra LAN Sync v1.0.3** (Rust, Windows 10/11 x64, Win32 native).
+Repo: `tamnv2/supra-lan-sync` · Ứng dụng: **Supra LAN Sync v1.0.4** (Rust, Windows 10/11 x64, Win32 native).
 
 ## Nguyên tắc bất di bất dịch
 
@@ -36,7 +36,7 @@ git push
 gh run watch
 ```
 
-Workflow CI (`.github/workflows/ci.yml`): `fmt --check`, `clippy -D warnings`, `cargo test --locked`, build debug, chạy `--bench 8`, kiểm tra an toàn phụ thuộc (advisory). Release (`.github/workflows/release.yml`): chỉ `workflow_dispatch` hoặc tag `v1.0.3`; chạy lại fmt/clippy/test, build release, đóng gói Inno Setup, tạo SHA-256 + manifest, tạo GitHub Release.
+Workflow CI (`.github/workflows/ci.yml`): `fmt --check`, `clippy -D warnings`, `cargo test --locked`, build debug, chạy `--bench 8`, kiểm tra an toàn phụ thuộc (advisory). Release (`.github/workflows/release.yml`): chỉ `workflow_dispatch` hoặc tag `v1.0.4`; chạy lại fmt/clippy/test, build release, đóng gói Inno Setup, tạo SHA-256 + manifest, tạo GitHub Release.
 
 ## Cấu trúc thư mục
 

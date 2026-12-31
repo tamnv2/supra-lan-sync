@@ -3,14 +3,14 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: [".github/releases/v1.0.3"]
+    paths: [".github/releases/v1.0.4"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (must match Cargo.toml version, e.g. v1.0.3)"
+        description: "Release tag (must match Cargo.toml version, e.g. v1.0.4)"
         required: true
-        default: "v1.0.3"
+        default: "v1.0.4"
         type: string
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.0.3 -Raw).Trim() }
+          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.0.4 -Raw).Trim() }
           $meta = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if (-not $tag.StartsWith("v")) { throw "Tag must start with v (got: $tag)" }
           if ($tag -ne "v$meta") { throw "Tag $tag does not match Cargo.toml version $meta" }
@@ -213,7 +213,7 @@ jobs:
           $notes = @"
           Supra LAN Sync $version (Windows 10/11 x64) - unsigned build
 
-          Bản 1.0.3 đơn giản hóa mã PIN nhóm và đồng bộ thủ công, kiểm tra RustSec bắt buộc trước khi phát hành.
+          Bản 1.0.4 sửa bố cục điều khiển đồng bộ thủ công và smoke test Win32; vẫn dùng mã PIN nhóm và đồng bộ thủ công, kiểm tra RustSec bắt buộc trước khi phát hành.
           Cập nhật tất cả máy cùng lúc. Giao thức v3 yêu cầu máy điều phối trực tuyến khi phát hành phiên mới.
           Sửa lỗi mất nội dung khi bấm OK, bố cục co giãn, đồng bộ nhiều thư mục và bảo vệ file cục bộ.
           Chưa nghiệm thu trên 3 máy vật lý với 54 GB. Xem docs/PROJECT_STATUS.md.

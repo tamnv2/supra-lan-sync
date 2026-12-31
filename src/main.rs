@@ -6,7 +6,7 @@ use supra_lan_sync::model::{APP_NAME, APP_VERSION};
 use supra_lan_sync::node::{parse_manual_peer, Node};
 
 const HELP: &str = "\
-Supra LAN Sync 1.0.3 — đồng bộ dữ liệu LAN ngang hàng (Windows 10/11 x64)
+Supra LAN Sync 1.0.4 — đồng bộ dữ liệu LAN ngang hàng (Windows 10/11 x64)
 
 Cách dùng:
   SupraLANSync                         Mở giao diện đồ họa (mặc định)

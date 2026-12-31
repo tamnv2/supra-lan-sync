@@ -1,4 +1,4 @@
-# Bảo mật — Supra LAN Sync v1.0.3
+# Bảo mật — Supra LAN Sync v1.0.4
 
 ## Mô hình mối đe dọa
 
@@ -83,9 +83,9 @@ Mọi thao tác ghi/xóa trên thư mục người dùng thực hiện qua:
 - SQLite dùng tham số hóa; không nối chuỗi SQL từ input.
 - Không mở cổng ra Internet: chỉ bind/accept trên LAN; firewall rule giới hạn Private/Domain.
 - Bộ cài yêu cầu admin để cài đặt/firewall; ứng dụng chạy không cần admin.
-- Không có cơ chế tự cập nhật/tải mã từ xa trong v1.0.3 (giảm bề mặt tấn công chuỗi cung ứng).
+- Không có cơ chế tự cập nhật/tải mã từ xa trong v1.0.4 (giảm bề mặt tấn công chuỗi cung ứng).
 
-## Rủi ro còn lại (chấp nhận cho v1.0.3)
+## Rủi ro còn lại (chấp nhận cho v1.0.4)
 
 1. **Chưa ký số**: installer/exe unsigned; SmartScreen cảnh báo; không có bảo đảm toàn vẹn phát hành ngoài HTTPS GitHub + SHA-256 công bố.
 2. **Chưa có UI thu hồi thiết bị/xoay mã nhóm**: API DB (`set_device_revoked`, `remove_device`, `reset_group_data`) đã có, nhưng thành viên bị lộ máy vẫn giữ khóa nhóm cho tới khi xoay mã (chưa có UI). Khuyến nghị: tạo nhóm mới nếu nghi lộ mã.

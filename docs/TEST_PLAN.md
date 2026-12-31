@@ -1,4 +1,4 @@
-# Kế hoạch kiểm thử — Supra LAN Sync v1.0.3
+# Kế hoạch kiểm thử — Supra LAN Sync v1.0.4
 
 ## 1. Nguyên tắc
 
@@ -51,20 +51,20 @@ Ghi chú: I1–I5 dùng cơ chế chờ có timeout (20–25s) để tránh flak
 - `cargo fmt --all -- --check`
 - `cargo clippy --locked --all-targets -- -D warnings`
 - `cargo build --locked` (debug, có GUI Win32)
-- `SupraLANSync.exe --version` → `1.0.3`
+- `SupraLANSync.exe --version` → `1.0.4`
 - `SupraLANSync.exe --bench 8` → hoàn tất, in kết quả đo (không cần mạng)
 - `cargo audit` (advisory; job audit của CI và bước release **chặn** khi không tải/đọc được cơ sở dữ liệu hoặc phát hiện cảnh báo)
 
 ### 2.4 Bằng chứng kiểm tra cục bộ hiện có
 
 - Windows local (2027-01-01): `cargo test --locked --lib` — 33 passed; `cargo test --locked --tests` — 33 unit và 13 integration passed.
-- `dist\SupraLANSync.exe --bench 8` hoàn tất; `--version` in `Supra LAN Sync 1.0.3`. Các artifact trong `dist/` chỉ là bản local, chưa chứng minh CI hay GitHub Release.
+- `dist\SupraLANSync.exe --bench 8` hoàn tất; `--version` in `Supra LAN Sync 1.0.4`. Các artifact trong `dist/` chỉ là bản local, chưa chứng minh CI hay GitHub Release.
 
-### 2.5 Release workflow (khi dispatch/tag `v1.0.3`)
+### 2.5 Release workflow (khi dispatch/tag `v1.0.4`)
 
 - Chạy lại fmt/clippy/`cargo test --locked`.
 - `cargo build --release --locked --target x86_64-pc-windows-msvc`.
-- Đóng gói Inno Setup 6 → `dist\SupraLANSync_Setup_1.0.3.exe`.
+- Đóng gói Inno Setup 6 → `dist\SupraLANSync_Setup_1.0.4.exe`.
 - Smoke test: `SupraLANSync.exe --version`, `--bench 8`.
 - Sinh `SHA256SUMS.txt`, `release-manifest.json` (có `signed: false`, commit, run URL).
 - Workflow sẽ upload artifact và tạo GitHub Release công khai sau khi được dispatch/tag; tài liệu này chưa xác nhận workflow đã chạy thành công hay Release đã tồn tại.

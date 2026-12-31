@@ -1,6 +1,6 @@
-# Giao thức mạng — Supra LAN Sync v1.0.3
+# Giao thức mạng — Supra LAN Sync v1.0.4
 
-`PROTOCOL_VERSION = 3`. Phiên bản 1.0.3 dùng PIN nhóm 4 chữ số, không tương thích với node 1.0.2; mọi máy trong nhóm phải nâng cấp cùng lúc. Mọi thay đổi không tương thích khác cũng phải tăng số phiên bản này và từ chối handshake khác phiên bản.
+`PROTOCOL_VERSION = 3`. Phiên bản 1.0.4 dùng PIN nhóm 4 chữ số, không tương thích với node 1.0.2; mọi máy trong nhóm phải nâng cấp cùng lúc. Mọi thay đổi không tương thích khác cũng phải tăng số phiên bản này và từ chối handshake khác phiên bản.
 
 ## Cổng & vận chuyển
 
@@ -51,7 +51,7 @@ Tất cả số nguyên nhiều byte dùng **big-endian**.
   "group_id": "<16 hex>",
   "device_id": "<uuid>",
   "device_name": "<tối đa 64 ký tự>",
-  "app_version": "1.0.3",
+  "app_version": "1.0.4",
   "revision": 0,
   "eph_pub": "<base64 32 byte X25519>",
   "nonce": "<base64 16 byte ngẫu nhiên>"

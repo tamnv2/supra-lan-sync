@@ -1,4 +1,4 @@
-# Kiến trúc — Supra LAN Sync v1.0.3
+# Kiến trúc — Supra LAN Sync v1.0.4
 
 ## Tổng quan
 
