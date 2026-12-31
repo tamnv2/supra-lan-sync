@@ -1207,6 +1207,7 @@ CREATE TABLE IF NOT EXISTS devices (
     ) -> Result<(String, u64, String), String> {
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         let now = now_ms();
+        Self::recover_expired_lock_tx(&tx, now)?;
         let get_meta = |tx: &rusqlite::Transaction, k: &str| -> Option<String> {
             tx.query_row("SELECT value FROM meta WHERE key=?1", params![k], |r| {
                 r.get(0)
@@ -1271,6 +1272,87 @@ CREATE TABLE IF NOT EXISTS devices (
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok((session_id, new_rev, token))
+    }
+
+    /// Xoa tron ven trang thai khoa da het han, ke ca phien dang cap va revision da giu cho phien.
+    pub fn recover_expired_lock(&mut self, now: i64) -> Result<bool, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let recovered = Self::recover_expired_lock_tx(&tx, now)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(recovered)
+    }
+
+    fn recover_expired_lock_tx(tx: &rusqlite::Transaction<'_>, now: i64) -> Result<bool, String> {
+        let current_revision = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key='current_revision'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or_default();
+        let reserved_revision = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key='reserved_revision'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<u64>().ok());
+        let active: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key='active_session_id'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(session_id) = active else {
+            let Some(reserved_revision) =
+                reserved_revision.filter(|revision| *revision > current_revision)
+            else {
+                return Ok(false);
+            };
+            tx.execute(
+                "DELETE FROM sessions WHERE status='granted' AND revision=?1",
+                params![reserved_revision as i64],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM meta WHERE key='reserved_revision'", [])
+                .map_err(|e| e.to_string())?;
+            return Ok(true);
+        };
+        let until = tx
+            .query_row("SELECT value FROM meta WHERE key='active_until'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or_default();
+        if until > now {
+            return Ok(false);
+        }
+
+        tx.execute(
+            "DELETE FROM sessions WHERE session_id=?1 AND status='granted'",
+            params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+        for key in [
+            "active_session_id",
+            "active_until",
+            "active_token",
+            "active_base",
+            "reserved_revision",
+        ] {
+            tx.execute("DELETE FROM meta WHERE key=?1", params![key])
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(true)
     }
 
     pub fn release_lock(&self, session_id: &str) {
@@ -1374,5 +1456,113 @@ mod tests {
         let d = db.get_session("s1").unwrap();
         assert_eq!(d.changes, changes);
         assert_eq!(db.list_sessions_after(0).len(), 1);
+    }
+
+    #[test]
+    fn coordinator_lock_rejects_second_grant_while_active() {
+        let mut db = Database::open_in_memory().unwrap();
+        let first = db
+            .try_grant_lock("group", 0, "device-a", 60_000, 3)
+            .unwrap();
+
+        let second = db.try_grant_lock("group", 0, "device-b", 60_000, 3);
+        assert!(second.is_err());
+        assert!(second.unwrap_err().contains("chưa hoàn tất"));
+        assert_eq!(
+            db.meta_get("active_session_id").as_deref(),
+            Some(first.0.as_str())
+        );
+    }
+
+    #[test]
+    fn coordinator_lock_expiry_allows_next_grant() {
+        let mut db = Database::open_in_memory().unwrap();
+        db.try_grant_lock("group", 0, "device-a", 60_000, 3)
+            .unwrap();
+
+        // Move the lease into the past so this test does not depend on scheduler timing.
+        db.meta_set("active_until", "0");
+        let next = db
+            .try_grant_lock("group", 0, "device-b", 60_000, 3)
+            .unwrap();
+        assert_eq!(
+            db.get_session(&next.0).unwrap().info.source_device,
+            "device-b"
+        );
+        assert_eq!(
+            db.meta_get("active_session_id").as_deref(),
+            Some(next.0.as_str())
+        );
+    }
+
+    #[test]
+    fn coordinator_lock_expiry_clears_reserved_revision_and_session() {
+        let mut db = Database::open_in_memory().unwrap();
+        let (expired_session, _, _) = db
+            .try_grant_lock("group", 0, "device-a", 60_000, 3)
+            .unwrap();
+        let granted = db.get_session(&expired_session).unwrap().info;
+        db.reserve_revision(&granted, "device-a").unwrap();
+        db.meta_set("active_until", "0");
+
+        let next = db
+            .try_grant_lock("group", 0, "device-b", 60_000, 3)
+            .unwrap();
+
+        assert!(db.get_session(&expired_session).is_none());
+        assert_eq!(db.meta_get("reserved_revision"), None);
+        assert_eq!(
+            db.meta_get("active_session_id").as_deref(),
+            Some(next.0.as_str())
+        );
+    }
+
+    #[test]
+    fn coordinator_lock_recovery_clears_orphaned_reservation_after_lease_metadata_loss() {
+        let mut db = Database::open_in_memory().unwrap();
+        let (expired_session, _, _) = db
+            .try_grant_lock("group", 0, "device-a", 60_000, 3)
+            .unwrap();
+        let granted = db.get_session(&expired_session).unwrap().info;
+        db.reserve_revision(&granted, "device-a").unwrap();
+        // Reproduce the old maintenance path: it removed active metadata but
+        // left the reserved revision and granted session behind.
+        for key in [
+            "active_session_id",
+            "active_until",
+            "active_token",
+            "active_base",
+        ] {
+            db.meta_del(key);
+        }
+
+        let next = db
+            .try_grant_lock("group", 0, "device-b", 60_000, 3)
+            .unwrap();
+
+        assert!(db.get_session(&expired_session).is_none());
+        assert_eq!(db.meta_get("reserved_revision"), None);
+        assert_eq!(
+            db.meta_get("active_session_id").as_deref(),
+            Some(next.0.as_str())
+        );
+    }
+
+    #[test]
+    fn coordinator_lock_rejects_stale_base_and_token() {
+        let mut db = Database::open_in_memory().unwrap();
+        let (session_id, revision, token) = db
+            .try_grant_lock("group", 0, "device-a", 60_000, 3)
+            .unwrap();
+        let granted = db.get_session(&session_id).unwrap().info;
+
+        let mut stale_token = granted.clone();
+        stale_token.token = format!("{token}-stale");
+        assert!(db.reserve_revision(&stale_token, "device-a").is_err());
+
+        let mut stale_base = granted;
+        stale_base.base_revision = 1;
+        assert!(db.reserve_revision(&stale_base, "device-a").is_err());
+        assert_eq!(revision, 1);
     }
 }

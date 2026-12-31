@@ -1,6 +1,6 @@
-# Giao thức mạng — Supra LAN Sync v1.0.1
+# Giao thức mạng — Supra LAN Sync v1.0.3
 
-`PROTOCOL_VERSION = 2`. Mọi thay đổi không tương thích phải tăng số phiên bản này và từ chối handshake khác phiên bản.
+`PROTOCOL_VERSION = 3`. Phiên bản 1.0.3 dùng PIN nhóm 4 chữ số, không tương thích với node 1.0.2; mọi máy trong nhóm phải nâng cấp cùng lúc. Mọi thay đổi không tương thích khác cũng phải tăng số phiên bản này và từ chối handshake khác phiên bản.
 
 ## Cổng & vận chuyển
 
@@ -51,7 +51,7 @@ Tất cả số nguyên nhiều byte dùng **big-endian**.
   "group_id": "<16 hex>",
   "device_id": "<uuid>",
   "device_name": "<tối đa 64 ký tự>",
-  "app_version": "1.0.1",
+  "app_version": "1.0.3",
   "revision": 0,
   "eph_pub": "<base64 32 byte X25519>",
   "nonce": "<base64 16 byte ngẫu nhiên>"
@@ -120,7 +120,7 @@ Beacon JSON:
 ```
 
 - Gửi broadcast mỗi `BEACON_INTERVAL_SECS` = 5 giây (và unicast tới peer đã biết).
-- Bỏ qua beacon sai `magic`, thiếu `group_id`/`device_id`, sai protocol, hoặc của chính mình.
+ - Bỏ qua beacon sai `magic`, sai `protocol`, thiếu hoặc quá dài `group_id`/`device_id`, metadata quá dài, port TCP bằng 0, hoặc của chính mình.
 - Beacon **không** chứa mã nhóm, khóa, hay bất kỳ bí mật nào; kẻ nghe lén chỉ biết có nhóm tồn tại và tên thiết bị (có thể tắt discovery, dùng IP thủ công).
 
 ## Mô hình phiên & revision
@@ -140,7 +140,7 @@ Beacon JSON:
 - Máy gửi yêu cầu `ReserveRevision`. Điều phối viên xác minh thiết bị, token, thời hạn và phiên nền. Sau khi lưu số phiên đã dành trong SQLite, điều phối viên phản hồi `Pong`.
 - Không tự bầu máy khác khi mất kết nối. Nếu máy gửi bị hỏng sau khi dành phiên và trước khi ghi nhận, hệ thống có thể dừng chờ. Không tự xóa dữ liệu để bỏ khóa.
 - Khi bỏ lỡ nhiều phiên hoặc danh sách thay đổi lớn, máy nhận tải manifest theo trang và tính chênh lệch từ phiên đã xác minh gần nhất.
-- Bản 1.0.0 dùng giao thức 1 nên phải nâng cấp đồng bộ các máy. Mã ghép nhóm SLS1 vẫn giữ nguyên định dạng.
+- Bản lịch sử 1.0.0 dùng giao thức 1 nên phải nâng cấp đồng bộ các máy. Mã ghép nhóm SLS1 vẫn giữ nguyên định dạng.
 
 ## Giới hạn & timeout
 

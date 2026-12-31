@@ -34,7 +34,8 @@ fn new_node(name: &str) -> TestNode {
         c.settings.backup_max_mb = 4096;
     })
     .unwrap();
-    node.start(false, true).unwrap();
+    // Integration tests model an explicit user-initiated pull.
+    node.start(false).unwrap();
     let data = dir.path().join("data");
     fs::create_dir_all(&data).unwrap();
     TestNode {
@@ -56,10 +57,11 @@ fn add_peer(from: &TestNode, to: &TestNode) {
         .unwrap();
 }
 
-fn wait_until<F: FnMut() -> bool>(timeout_secs: u64, mut f: F) -> bool {
+fn pull_until<F: FnMut() -> bool>(node: &Node, timeout_secs: u64, mut condition: F) -> bool {
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     loop {
-        if f() {
+        let _ = node.pull_once();
+        if condition() {
             return true;
         }
         if Instant::now() >= deadline {
@@ -116,7 +118,7 @@ fn baseline_then_incremental_sync_two_nodes() {
 
     let root_b = b.data.clone();
     assert!(
-        wait_until(20, || b.node.current_revision() == 1),
+        pull_until(&b.node, 20, || b.node.current_revision() == 1),
         "May-B chưa nhận baseline (rev={})",
         b.node.current_revision()
     );
@@ -150,7 +152,7 @@ fn baseline_then_incremental_sync_two_nodes() {
     assert_eq!(s2.change_count, 3);
 
     assert!(
-        wait_until(20, || b.node.current_revision() == 2),
+        pull_until(&b.node, 20, || b.node.current_revision() == 2),
         "May-B chưa nhận incremental (rev={})",
         b.node.current_revision()
     );
@@ -194,9 +196,9 @@ fn three_nodes_and_late_joiner_baseline() {
         .add_folder("Chia sẻ", &folder_a.to_string_lossy(), vec![])
         .unwrap();
     a.node.sync_all(None, false).unwrap();
-    assert!(wait_until(20, || b.node.current_revision() == 1));
+    assert!(pull_until(&b.node, 20, || b.node.current_revision() == 1));
     assert!(
-        wait_until(20, || c.node.current_revision() == 1),
+        pull_until(&c.node, 20, || c.node.current_revision() == 1),
         "May-C chưa nhận baseline rev1"
     );
     let folder_c = PathBuf::from(&c.node.folder_stats()[0].local_path);
@@ -207,12 +209,12 @@ fn three_nodes_and_late_joiner_baseline() {
     let out = c.node.sync_all(None, false).unwrap();
     assert_eq!(out.status, "published");
     assert!(
-        wait_until(20, || a.node.current_revision() == 2),
+        pull_until(&a.node, 20, || a.node.current_revision() == 2),
         "May-A chưa nhận rev2 từ C (rev={})",
         a.node.current_revision()
     );
     assert!(
-        wait_until(20, || b.node.current_revision() == 2),
+        pull_until(&b.node, 20, || b.node.current_revision() == 2),
         "May-B chưa nhận rev2 từ C (rev={})",
         b.node.current_revision()
     );
@@ -230,7 +232,7 @@ fn offline_member_resumes_incrementally_when_back_online() {
         .add_folder("Offline", &folder_a.to_string_lossy(), vec![])
         .unwrap();
     a.node.sync_all(None, false).unwrap();
-    assert!(wait_until(20, || b.node.current_revision() == 1));
+    assert!(pull_until(&b.node, 20, || b.node.current_revision() == 1));
 
     // Cho May-B ngoai tuyen: May-B khong con biet dia chi nao (mo phong may tat).
     b.node.update_config(|c| c.manual_peers.clear()).unwrap();
@@ -255,7 +257,7 @@ fn offline_member_resumes_incrementally_when_back_online() {
     b.node.peers.lock().unwrap().clear();
     add_peer(&b, &a);
     assert!(
-        wait_until(25, || b.node.current_revision() == 3),
+        pull_until(&b.node, 25, || b.node.current_revision() == 3),
         "May-B chua bat kip (rev={}) peers={:?} manual={:?} events={:?}",
         b.node.current_revision(),
         b.node
@@ -289,7 +291,7 @@ fn local_conflict_is_detected_never_overwritten_and_can_be_resolved() {
         .add_folder("Hợp đồng", &folder_a.to_string_lossy(), vec![])
         .unwrap();
     a.node.sync_all(None, false).unwrap();
-    assert!(wait_until(20, || b.node.current_revision() == 1));
+    assert!(pull_until(&b.node, 20, || b.node.current_revision() == 1));
     let folder_b = PathBuf::from(&b.node.folder_stats()[0].local_path);
 
     // May-B sua file cuc bo (chua dong bo).
@@ -302,7 +304,7 @@ fn local_conflict_is_detected_never_overwritten_and_can_be_resolved() {
 
     // May-B phat hien xung dot, KHONG ghi de du lieu cuc bo.
     assert!(
-        wait_until(20, || !b.node.list_conflicts().is_empty()),
+        pull_until(&b.node, 20, || !b.node.list_conflicts().is_empty()),
         "May-B khong phat hien xung dot"
     );
     assert_eq!(b.node.current_revision(), 1);
@@ -321,7 +323,7 @@ fn local_conflict_is_detected_never_overwritten_and_can_be_resolved() {
     let msg = b.node.resolve_conflicts(true).unwrap();
     assert!(!msg.is_empty());
     assert!(
-        wait_until(20, || b.node.current_revision() == 2),
+        pull_until(&b.node, 20, || b.node.current_revision() == 2),
         "May-B chua nhan duoc rev2 sau khi xu ly xung dot"
     );
     assert_eq!(fs::read(folder_b.join("khac.txt")).unwrap(), b"du lieu 2");
@@ -335,7 +337,7 @@ fn local_conflict_is_detected_never_overwritten_and_can_be_resolved() {
     assert_eq!(out.status, "published");
     assert_eq!(b.node.current_revision(), 3);
     assert!(
-        wait_until(20, || a.node.current_revision() == 3),
+        pull_until(&a.node, 20, || a.node.current_revision() == 3),
         "May-A chua nhan rev3 (rev={})",
         a.node.current_revision()
     );
@@ -370,7 +372,7 @@ fn simultaneous_sync_only_one_wins_and_no_split_brain() {
         .add_folder("A", &fa.to_string_lossy(), vec![])
         .unwrap();
     a.node.sync_all(None, false).unwrap();
-    assert!(wait_until(20, || b.node.current_revision() == 1));
+    assert!(pull_until(&b.node, 20, || b.node.current_revision() == 1));
     let fb = PathBuf::from(&b.node.folder_stats()[0].local_path);
 
     write(&fa, "n1.txt", b"tu May-A");
@@ -399,7 +401,7 @@ fn simultaneous_sync_only_one_wins_and_no_split_brain() {
     let winner_is_a = ra.is_ok();
     let loser = if winner_is_a { &b } else { &a };
     assert!(
-        wait_until(25, || loser.node.current_revision() == 2
+        pull_until(&loser.node, 25, || loser.node.current_revision() == 2
             || !loser.node.list_conflicts().is_empty()),
         "may thua khong nhan phien cung khong bao xung dot (rev={})",
         loser.node.current_revision()
@@ -407,7 +409,7 @@ fn simultaneous_sync_only_one_wins_and_no_split_brain() {
     if loser.node.current_revision() < 2 {
         loser.node.resolve_conflicts(true).unwrap();
         assert!(
-            wait_until(25, || loser.node.current_revision() == 2),
+            pull_until(&loser.node, 25, || loser.node.current_revision() == 2),
             "may thua khong hoi tu sau khi xu ly xung dot (rev={})",
             loser.node.current_revision()
         );
@@ -606,17 +608,17 @@ fn add_second_root_after_baseline_and_return_changes() {
         .add_folder("One", &a.data.join("one").to_string_lossy(), vec![])
         .unwrap();
     a.node.sync_all(None, false).unwrap();
-    assert!(wait_until(20, || b.node.current_revision() == 1));
+    assert!(pull_until(&b.node, 20, || b.node.current_revision() == 1));
     write(&a.data, "two/b.txt", b"v1");
     a.node
         .add_folder("Two", &a.data.join("two").to_string_lossy(), vec![])
         .unwrap();
     a.node.sync_all(None, false).unwrap();
-    assert!(wait_until(20, || b.node.current_revision() == 2));
+    assert!(pull_until(&b.node, 20, || b.node.current_revision() == 2));
     assert_eq!(fs::read(b.data.join("Two/b.txt")).unwrap(), b"v1");
     write(&b.data, "Two/b.txt", b"v2");
     b.node.sync_all(None, false).unwrap();
-    assert!(wait_until(20, || a.node.current_revision() == 3));
+    assert!(pull_until(&a.node, 20, || a.node.current_revision() == 3));
     assert_eq!(fs::read(a.data.join("two/b.txt")).unwrap(), b"v2");
 }
 

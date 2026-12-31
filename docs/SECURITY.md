@@ -1,18 +1,18 @@
-# Bảo mật — Supra LAN Sync v1.0.0
+# Bảo mật — Supra LAN Sync v1.0.3
 
 ## Mô hình mối đe dọa
 
 Giả định kẻ tấn công:
 
 - Có mặt trên cùng mạng LAN (nghe lén, chèn/sửa gói, phát lại, gửi frame rác, mở kết nối TCP tới cổng 47812).
-- Không biết **mã nhóm** (bí mật 120-bit) và không được chạy mã tùy ý trên chính máy nạn nhân với quyền người dùng khác (nếu chiếm được tài khoản người dùng, DPAPI bị vô hiệu hóa — ngoài phạm vi bảo vệ).
+- Không biết **PIN nhóm** (4 chữ số) và không được chạy mã tùy ý trên chính máy nạn nhân với quyền người dùng khác (nếu chiếm được tài khoản người dùng, DPAPI bị vô hiệu hóa — ngoài phạm vi bảo vệ).
 - Có thể là một máy trong nhóm nhưng gửi manifest/file độc hại (path traversal, file quá lớn, dữ liệu sửa đổi).
 
 ## Nguyên thủy mật mã
 
 | Thành phần | Thuật toán | Ghi chú |
 | --- | --- | --- |
-| Mã nhóm | `SLS1-<group_id 16 hex>-<secret base32 24 ký tự>` | Secret 120 bit; `group_id` 64 bit |
+| Mã nhóm | `PIN 4 chữ số` (mã `SLS1-...` cũ vẫn tương thích) | PIN 4 chữ số; phù hợp mạng LAN cá nhân, không chống được brute-force khi kẻ tấn công có thể thử mã không giới hạn; khóa dẫn xuất Argon2id và được bảo vệ trong kênh LAN mã hóa |
 | KDF khóa nhóm | Argon2id (m=19 MiB, t=2, p=1, out=32) với salt = `group_id` | `crypto::GroupCode::derive_key` |
 | Trao đổi khóa | X25519 (ephemeral mỗi kết nối) | Chống forward secrecy trước khi lộ khóa nhóm |
 | AEAD | ChaCha20-Poly1305 | Khóa tách theo hướng (c2s/s2c), nonce = counter, AAD = `0x63`‖counter |
@@ -33,7 +33,7 @@ Mọi thuật toán là chuẩn, không tự phát minh mật mã; triển khai 
 | `...\backups\` | Bản sao file bị thay thế/xóa | Quyền người dùng hiện tại |
 | `...\logs\` | Log vận hành có cấu trúc | Quyền người dùng hiện tại |
 
-- Mã nhóm **không được ghi xuống đĩa** dưới dạng rõ; GUI chỉ hiển thị một lần khi tạo nhóm (không lưu clipboard tự động).
+- PIN nhóm **không được ghi xuống đĩa** dưới dạng rõ; GUI chỉ hiển thị một lần khi tạo nhóm (không lưu clipboard tự động).
 - Khóa nhóm trong RAM được giữ trong `RwLock<Option<[u8;32]>>`; khóa riêng không rời khỏi tiến trình.
 - Log không bao giờ ghi mã nhóm, khóa, hay nội dung file; chỉ tên thiết bị, ID, đường dẫn tương đối, kích thước, hash rút gọn (nếu có).
 
@@ -83,9 +83,9 @@ Mọi thao tác ghi/xóa trên thư mục người dùng thực hiện qua:
 - SQLite dùng tham số hóa; không nối chuỗi SQL từ input.
 - Không mở cổng ra Internet: chỉ bind/accept trên LAN; firewall rule giới hạn Private/Domain.
 - Bộ cài yêu cầu admin để cài đặt/firewall; ứng dụng chạy không cần admin.
-- Không có cơ chế tự cập nhật/tải mã từ xa trong v1.0.0 (giảm bề mặt tấn công chuỗi cung ứng).
+- Không có cơ chế tự cập nhật/tải mã từ xa trong v1.0.3 (giảm bề mặt tấn công chuỗi cung ứng).
 
-## Rủi ro còn lại (chấp nhận cho v1.0.0)
+## Rủi ro còn lại (chấp nhận cho v1.0.3)
 
 1. **Chưa ký số**: installer/exe unsigned; SmartScreen cảnh báo; không có bảo đảm toàn vẹn phát hành ngoài HTTPS GitHub + SHA-256 công bố.
 2. **Chưa có UI thu hồi thiết bị/xoay mã nhóm**: API DB (`set_device_revoked`, `remove_device`, `reset_group_data`) đã có, nhưng thành viên bị lộ máy vẫn giữ khóa nhóm cho tới khi xoay mã (chưa có UI). Khuyến nghị: tạo nhóm mới nếu nghi lộ mã.

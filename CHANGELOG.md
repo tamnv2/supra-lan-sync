@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 • PIN nhóm và đồng bộ thủ công
+
+- Mã nhóm mới là PIN 4 chữ số, vẫn đọc được mã SLS1 cũ.
+- Bỏ tự động pull sau khi tham gia nhóm; người dùng chủ động bấm Đồng bộ hoặc chạy `--pull`.
+- Làm rõ luồng thư mục nguồn/đích và cập nhật font, màu giao diện Win32.
+
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/), phiên bản theo [SemVer](https://semver.org/lang/vi/).
 
 ## 1.0.2 • Cập nhật thư viện
@@ -7,6 +13,10 @@
 - Thay thế bản 1.0.1. Nâng rusqlite lên 0.44.0 và libsqlite3-sys lên 0.41.0 để xử lý RUSTSEC-2026-0459. Thay chrono bằng jiff.
 - CI và bước đóng gói kiểm tra Cargo.lock bằng cargo-audit. Dừng nếu không tải hoặc không đọc được cơ sở dữ liệu cảnh báo.
 - Giữ nguyên giao thức 2, mã nhóm và đường dẫn dữ liệu của 1.0.1. Các giới hạn thực địa của 1.0.1 vẫn áp dụng.
+- Giới hạn chunk nhận/gửi ở 256 KiB theo giao thức; thêm kiểm tra beacon protocol, metadata và cổng TCP.
+- Ràng buộc thông báo phiên, báo cáo đồng bộ và hủy khóa với peer đã xác thực; ngăn cập nhật trạng thái giả mạo.
+- Khi tải file lỗi, dọn staging và thử lại cùng peer từ đầu trước khi chuyển sang peer khác.
+- Workflow release kiểm tra phiên bản installer, hỗ trợ chạy lại release idempotent và cập nhật tài liệu hiện hành lên 1.0.3.
 
 ## 1.0.1 • Windows x64
 

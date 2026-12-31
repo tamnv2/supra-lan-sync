@@ -8,9 +8,11 @@ use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use rand::RngCore;
 use x25519_dalek::{PublicKey, StaticSecret};
 
-/// Ma nhom: `SLS1-<group_id 16 hex>-<secret base32 24 ky tu>` (120 bit bi mat).
+/// Ma nhom moi la ma PIN 4 chu so. Ma cu `SLS1-<group_id 16 hex>-<secret base32 24 ky tu>`
+/// van duoc chap nhan de tuong thich nguoc.
 pub const GROUP_CODE_PREFIX: &str = "SLS1";
 pub const GROUP_SECRET_LEN: usize = 15;
+const GROUP_PIN_LEN: usize = 4;
 const B32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,17 +24,15 @@ pub struct GroupCode {
 impl GroupCode {
     pub fn generate() -> Self {
         let mut rng = rand::rngs::OsRng;
-        let mut gid = [0u8; 8];
-        rng.fill_bytes(&mut gid);
-        let mut secret = [0u8; GROUP_SECRET_LEN];
-        rng.fill_bytes(&mut secret);
-        GroupCode {
-            group_id: hex::encode(gid),
-            secret,
-        }
+        let group_id = format!("{:04}", rng.next_u32() % 10_000);
+        let secret = secret_from_pin(&group_id);
+        GroupCode { group_id, secret }
     }
 
     pub fn encode(&self) -> String {
+        if is_pin(&self.group_id) {
+            return self.group_id.clone();
+        }
         let s = b32_encode(&self.secret);
         format!(
             "{}-{}-{}",
@@ -49,6 +49,12 @@ impl GroupCode {
             .filter(|c| !c.is_whitespace())
             .map(|c| c.to_ascii_uppercase())
             .collect();
+        if is_pin(&cleaned) {
+            return Ok(GroupCode {
+                group_id: cleaned.clone(),
+                secret: secret_from_pin(&cleaned),
+            });
+        }
         let parts: Vec<&str> = cleaned.split('-').filter(|s| !s.is_empty()).collect();
         if parts.len() != 3 || parts[0] != GROUP_CODE_PREFIX {
             return Err("mã nhóm không đúng định dạng (SLS1-<ID>-<mã bí mật>)".into());
@@ -75,13 +81,29 @@ impl GroupCode {
     }
 }
 
+fn is_pin(value: &str) -> bool {
+    value.len() == GROUP_PIN_LEN && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn secret_from_pin(pin: &str) -> [u8; GROUP_SECRET_LEN] {
+    let digest = blake3::derive_key("supra-lan-sync/v1/group-pin-secret", pin.as_bytes());
+    let mut secret = [0u8; GROUP_SECRET_LEN];
+    secret.copy_from_slice(&digest[..GROUP_SECRET_LEN]);
+    secret
+}
+
 pub fn derive_group_key(secret: &[u8], group_id: &str) -> Result<[u8; 32], String> {
     let params =
         Params::new(19 * 1024, 2, 1, Some(32)).map_err(|e| format!("argon2 params: {e}"))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut out = [0u8; 32];
+    let salt = if is_pin(group_id) {
+        blake3::hash(group_id.as_bytes()).as_bytes().to_vec()
+    } else {
+        group_id.as_bytes().to_vec()
+    };
     argon
-        .hash_password_into(secret, group_id.as_bytes(), &mut out)
+        .hash_password_into(secret, &salt, &mut out)
         .map_err(|e| format!("khong dan xuat duoc khoa nhom: {e}"))?;
     Ok(out)
 }
@@ -330,7 +352,8 @@ mod tests {
     fn group_code_roundtrip() {
         let g = GroupCode::generate();
         let s = g.encode();
-        assert!(s.starts_with("SLS1-"));
+        assert_eq!(s.len(), 4);
+        assert!(s.chars().all(|c| c.is_ascii_digit()));
         let p = GroupCode::parse(&s.to_lowercase().replace('-', " - ")).unwrap();
         assert_eq!(p, g);
     }
@@ -346,9 +369,31 @@ mod tests {
     }
 
     #[test]
+    fn pin_secret_is_deterministic() {
+        let a = GroupCode::parse("0042").unwrap();
+        let b = GroupCode::parse(" 00 42 ").unwrap();
+        let c = GroupCode::parse("0043").unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.derive_key().unwrap(), b.derive_key().unwrap());
+        assert_ne!(a, c);
+        assert_ne!(a.derive_key().unwrap(), c.derive_key().unwrap());
+    }
+
+    #[test]
+    fn old_group_code_still_parses() {
+        let old = GroupCode {
+            group_id: "0123456789abcdef".into(),
+            secret: [7u8; GROUP_SECRET_LEN],
+        };
+        let encoded = old.encode();
+        assert!(encoded.starts_with("SLS1-"));
+        assert_eq!(GroupCode::parse(&encoded).unwrap(), old);
+    }
+
+    #[test]
     fn group_key_depends_on_code() {
-        let a = GroupCode::generate();
-        let b = GroupCode::generate();
+        let a = GroupCode::parse("0000").unwrap();
+        let b = GroupCode::parse("0001").unwrap();
         let ka = a.derive_key().unwrap();
         assert_eq!(ka, a.derive_key().unwrap());
         assert_ne!(ka, b.derive_key().unwrap());

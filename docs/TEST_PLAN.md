@@ -1,4 +1,4 @@
-# Kế hoạch kiểm thử — Supra LAN Sync v1.0.0
+# Kế hoạch kiểm thử — Supra LAN Sync v1.0.3
 
 ## 1. Nguyên tắc
 
@@ -15,11 +15,13 @@
 | --- | --- |
 | `crypto` | Sinh/parse mã nhóm, sai định dạng, dẫn xuất khóa ổn định, AEAD niêm phong/mở, sai khóa/AAD/nonce, X25519 thỏa thuận khóa, bảo vệ/giải bảo vệ bí mật (DPAPI trên Windows) |
 | `config` | Mặc định, roundtrip JSON, `PerfMode`, đường dẫn `AppPaths` |
-| `util` | `validate_rel_path` (traversal, tuyệt đối, ổ đĩa, NUL, Unicode hợp lệ), `safe_join`, `ensure_no_reparse_ancestors`, glob loại trừ, tính `now_ms` |
+| `util` | `validate_rel_path` (traversal, tuyệt đối, ổ đĩa, NUL, Unicode hợp lệ, tên thiết bị Windows, component rỗng, dấu chấm/khoảng trắng cuối, UNC), `safe_join`, `ensure_no_reparse_ancestors`, glob loại trừ, tính `now_ms` |
 | `scan` | Quét file/thư mục rỗng, loại trừ, cache theo metadata, phát hiện sửa/xóa, hash BLAKE3 khớp, tên tiếng Việt |
 | `db` | Schema/migration, thêm/sửa thư mục, manifest commit, session commit, `try_grant_lock` (cấp/trùng/hết hạn/epoch), `commit_applied_revision`, conflicts, backups, devices, reset nhóm |
 | `backup` | `backup_rel_for` an toàn, `move_to_backup`, khôi phục, xóa backup, chính sách retention |
-| `channel` / `protocol` | Mã hóa/giải mã Control/Chunk, từ chối frame quá lớn, sai counter, tampering |
+| `channel` / `protocol` | Mã hóa/giải mã Control/Chunk, giới hạn chunk 256 KiB khi gửi/nhận, từ chối frame quá lớn, payload rỗng, JSON điều khiển lỗi, header chunk thiếu, loại frame lạ, sai counter, tampering |
+| `discovery` | Roundtrip beacon; từ chối protocol sai, cổng TCP bằng 0 và metadata vượt giới hạn |
+| `pull` | Dọn staging bị cắt dở trước khi thử lại; thao tác idempotent khi staging không tồn tại |
 | `model` | `manifest_digest` ổn định theo thứ tự, `GroupCode`, `EntryKind` |
 | `logging` | Ghi log có cấu trúc, xoay vòng khi vượt 5 MB, dọn log cũ hơn 7 ngày, không lỗi khi thiếu thư mục |
 | `bench` | Chạy thử fixture nhỏ, JSON hợp lệ |
@@ -36,6 +38,11 @@
 | I6 | `wrong_group_code_cannot_connect_or_receive_data` | Máy X sai mã nhóm không nhận dữ liệu, không ghi file, revision 0 |
 | I7 | `tampered_manifest_with_path_traversal_is_rejected` | Manifest chứa `../thoat-ra-ngoai.txt` bị từ chối; không file nào được ghi ra ngoài thư mục dữ liệu |
 | I8 | `path_validation_and_exclusions_unit_surface` | Kiểm tra bề mặt API `validate_rel_path`/`safe_join` |
+| I9 | `journal_does_not_replace_concurrent_local_edit` | Journal không thay thế chỉnh sửa cục bộ xảy ra đồng thời |
+| I10 | `preserved_time_does_not_hide_changed_contents` | Nội dung thay đổi vẫn được phát hiện dù thời gian giữ nguyên |
+| I11 | `group_name_and_git_lock_guard` | Tên nhóm và khóa Git không hợp lệ làm phiên dừng an toàn |
+| I12 | `baseline_keeps_existing_local_file` | Baseline không ghi đè file cục bộ đã tồn tại |
+| I13 | `add_second_root_after_baseline_and_return_changes` | Thêm root thứ hai sau baseline và nhận thay đổi trở lại đúng |
 
 Ghi chú: I1–I5 dùng cơ chế chờ có timeout (20–25s) để tránh flaky; các test đồng bộ dữ liệu thật qua TCP loopback và handshake mã hóa đầy đủ.
 
@@ -44,18 +51,23 @@ Ghi chú: I1–I5 dùng cơ chế chờ có timeout (20–25s) để tránh flak
 - `cargo fmt --all -- --check`
 - `cargo clippy --locked --all-targets -- -D warnings`
 - `cargo build --locked` (debug, có GUI Win32)
-- `SupraLANSync.exe --version` → `1.0.0`
+- `SupraLANSync.exe --version` → `1.0.3`
 - `SupraLANSync.exe --bench 8` → hoàn tất, in kết quả đo (không cần mạng)
-- `cargo audit` (advisory, không chặn CI)
+- `cargo audit` (advisory; job audit của CI và bước release **chặn** khi không tải/đọc được cơ sở dữ liệu hoặc phát hiện cảnh báo)
 
-### 2.4 Release workflow (khi dispatch/tag `v1.0.0`)
+### 2.4 Bằng chứng kiểm tra cục bộ hiện có
+
+- Windows local (2027-01-01): `cargo test --locked --lib` — 33 passed; `cargo test --locked --tests` — 33 unit và 13 integration passed.
+- `dist\SupraLANSync.exe --bench 8` hoàn tất; `--version` in `Supra LAN Sync 1.0.3`. Các artifact trong `dist/` chỉ là bản local, chưa chứng minh CI hay GitHub Release.
+
+### 2.5 Release workflow (khi dispatch/tag `v1.0.3`)
 
 - Chạy lại fmt/clippy/`cargo test --locked`.
 - `cargo build --release --locked --target x86_64-pc-windows-msvc`.
-- Đóng gói Inno Setup 6 → `dist\SupraLANSync_Setup_1.0.0.exe`.
+- Đóng gói Inno Setup 6 → `dist\SupraLANSync_Setup_1.0.3.exe`.
 - Smoke test: `SupraLANSync.exe --version`, `--bench 8`.
 - Sinh `SHA256SUMS.txt`, `release-manifest.json` (có `signed: false`, commit, run URL).
-- Upload artifact + tạo GitHub Release công khai.
+- Workflow sẽ upload artifact và tạo GitHub Release công khai sau khi được dispatch/tag; tài liệu này chưa xác nhận workflow đã chạy thành công hay Release đã tồn tại.
 
 ## 3. Kiểm thử thủ công / thực địa
 

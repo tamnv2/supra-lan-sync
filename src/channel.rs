@@ -463,6 +463,9 @@ impl SecureChannel {
     }
 
     pub fn send_chunk(&mut self, req_id: u32, offset: u64, data: &[u8]) -> Result<(), String> {
+        if data.len() > crate::model::CHUNK_SIZE {
+            return Err("chunk vuot gioi han".into());
+        }
         let payload = encode_chunk(req_id, offset, data);
         let n = send_payload(
             &mut self.stream,
@@ -542,6 +545,9 @@ mod tests {
                 Frame::Ctrl(Control::InfoReq) => server.send_ctrl(&Control::Pong).unwrap(),
                 _ => panic!("unexpected frame"),
             }
+            assert!(server
+                .send_chunk(7, 100, &vec![0u8; crate::model::CHUNK_SIZE + 1])
+                .is_err());
             server.send_chunk(7, 100, b"abcdef").unwrap();
         });
         client.send_ctrl(&Control::InfoReq).unwrap();

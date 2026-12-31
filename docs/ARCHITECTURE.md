@@ -1,4 +1,4 @@
-# Kiến trúc — Supra LAN Sync v1.0.0
+# Kiến trúc — Supra LAN Sync v1.0.3
 
 ## Tổng quan
 
@@ -28,8 +28,8 @@ main.rs ──► GUI Win32 (mặc định, Windows)  ──┐
 | Luồng | Vai trò |
 | --- | --- |
 | TCP accept loop | Nhận kết nối, `server_handshake`, xử lý request/notification |
-| UDP discovery loop | Gửi/nhận beacon (nếu bật), cập nhật `peers`, kích hoạt pull |
-| Maintenance loop | Dọn backup hết hạn/hết hạn mức, dọn log, làm mới trạng thái, kiểm tra phiên mới định kỳ (`maintenance_ms`, mặc định 5000ms) |
+| UDP discovery loop | Gửi/nhận beacon (nếu bật), cập nhật `peers`; không tự pull |
+| Maintenance loop | Dọn backup, làm mới trạng thái và thăm dò peer định kỳ; không áp dụng phiên |
 | Background pull thread | Chỉ chạy khi có `trigger_pull`/khi được đánh thức; **không** tự động phát hành phiên |
 | Worker pool | Xử lý yêu cầu phục vụ file (`SendFile`) theo `max_transfer_tasks` |
 | GUI thread | Win32 message loop, timer làm mới UI (không chặn mạng) |
@@ -56,7 +56,7 @@ Idle: các luồng ngủ theo sự kiện/`recv_timeout`; không busy-wait.
 ## Luồng đồng bộ thủ công
 
 ```
-Người dùng bấm "ĐỒNG BỘ TẤT CẢ MÁY" (hoặc --sync)
+Người dùng bấm "Gửi thay đổi máy này" (hoặc --sync)
   └─ Node::sync_all()
        1. Chọn/thêm thư mục cục bộ? (đã cấu hình từ trước)
        2. Quét thư mục (cache metadata; full_verify nếu "Kiểm tra toàn bộ")
@@ -70,7 +70,7 @@ Người dùng bấm "ĐỒNG BỘ TẤT CẢ MÁY" (hoặc --sync)
        9. Trả SyncOutcome { status: "published", session }
 ```
 
-Mỗi máy nhận `NewSession` (hoặc tự phát hiện ở maintenance/pull) → `pull_once()`:
+Sau khi có thông báo phiên, người dùng chủ động bấm "Nhận từ máy khác" hoặc chạy `--pull` → `pull_once()`:
 
 ```
 pull_once()

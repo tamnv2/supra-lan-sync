@@ -214,6 +214,9 @@ pub fn decode_payload(payload: &[u8]) -> Result<Frame, String> {
             if payload.len() < 13 {
                 return Err("khung chunk qua ngan".into());
             }
+            if payload.len() - 13 > CHUNK_SIZE {
+                return Err("chunk vuot gioi han".into());
+            }
             let req_id = u32::from_be_bytes([payload[1], payload[2], payload[3], payload[4]]);
             let offset = u64::from_be_bytes([
                 payload[5],
@@ -232,5 +235,47 @@ pub fn decode_payload(payload: &[u8]) -> Result<Frame, String> {
             })
         }
         b => Err(format!("loai khung khong ho tro: {b}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_rejects_chunk_over_limit() {
+        let mut payload = encode_chunk(1, 0, &vec![0u8; CHUNK_SIZE + 1]);
+        assert_eq!(payload.len(), 14 + CHUNK_SIZE);
+        assert!(decode_payload(&payload).is_err());
+
+        payload.truncate(13 + CHUNK_SIZE);
+        assert!(matches!(decode_payload(&payload), Ok(Frame::Chunk { .. })));
+    }
+
+    #[test]
+    fn decode_rejects_empty_payload() {
+        let err = decode_payload(&[]).expect_err("empty payload must be rejected");
+        assert_eq!(err, "khung rong");
+    }
+
+    #[test]
+    fn decode_rejects_malformed_control_json() {
+        let err = decode_payload(&[0x01, b'{']).expect_err("malformed JSON must be rejected");
+        assert!(
+            err.starts_with("json dieu khien loi:"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn decode_rejects_truncated_chunk_header() {
+        let err = decode_payload(&[0x02; 12]).expect_err("truncated chunk must be rejected");
+        assert_eq!(err, "khung chunk qua ngan");
+    }
+
+    #[test]
+    fn decode_rejects_unknown_frame_type() {
+        let err = decode_payload(&[0xff]).expect_err("unknown frame type must be rejected");
+        assert_eq!(err, "loai khung khong ho tro: 255");
     }
 }

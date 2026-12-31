@@ -38,7 +38,6 @@ pub struct NodeInner {
     pub sync_gate: Mutex<()>,
     pub syncing: AtomicBool,
     pub pending_pull: AtomicBool,
-    pub auto_pull: AtomicBool,
     pub events: Mutex<VecDeque<UiEvent>>,
     pub event_seq: AtomicU64,
     pub worker_tx: Mutex<Option<Sender<WorkerMsg>>>,
@@ -139,7 +138,6 @@ impl Node {
             sync_gate: Mutex::new(()),
             syncing: AtomicBool::new(false),
             pending_pull: AtomicBool::new(false),
-            auto_pull: AtomicBool::new(true),
             events: Mutex::new(VecDeque::new()),
             event_seq: AtomicU64::new(0),
             worker_tx: Mutex::new(None),
@@ -241,11 +239,10 @@ impl NodeInner {
 
 impl Node {
     /// Khoi dong mang va cac luong nen.
-    pub fn start(&self, enable_discovery: bool, enable_auto_pull: bool) -> Result<(), String> {
+    pub fn start(&self, enable_discovery: bool) -> Result<(), String> {
         if self.started.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
-        self.auto_pull.store(enable_auto_pull, Ordering::SeqCst);
         let cfg = self.config_snapshot();
         let port = cfg.settings.tcp_port;
         let listener = match TcpListener::bind(("0.0.0.0", port)) {
@@ -329,7 +326,6 @@ impl Node {
         {
             let node = self.clone();
             let stop = self.stop.clone();
-            let auto = enable_auto_pull;
             let h = std::thread::Builder::new()
                 .name("sls-maint".into())
                 .spawn(move || {
@@ -353,7 +349,7 @@ impl Node {
                         if stop.load(Ordering::Relaxed) {
                             return;
                         }
-                        node.maintenance_tick(auto, &mut last_backup_clean);
+                        node.maintenance_tick(&mut last_backup_clean);
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -373,6 +369,7 @@ impl Node {
                         let g = cfg.group?;
                         let b = Beacon {
                             magic: discovery::BEACON_MAGIC.to_string(),
+                            protocol: PROTOCOL_VERSION,
                             group_id: g.group_id,
                             device_id: cfg.device_id.clone(),
                             device_name: cfg.device_name.clone(),
@@ -441,7 +438,6 @@ impl Node {
         let local_rev = node.current_revision();
         if b.revision > local_rev {
             node.refresh_status_basic();
-            node.trigger_pull();
         }
     }
 }
@@ -561,7 +557,7 @@ impl NodeInner {
         Ok(PeerConn { ch })
     }
 
-    fn maintenance_tick(&self, auto_pull: bool, last_backup_clean: &mut i64) {
+    fn maintenance_tick(&self, last_backup_clean: &mut i64) {
         let cfg = self.config_snapshot();
         let now = now_ms();
         // Danh dau offline cac peer khong con beacon
@@ -579,25 +575,15 @@ impl NodeInner {
         }
         // Het han lock coordinator
         {
-            let db = self.db.lock().unwrap();
-            if let Some(until) = db
-                .meta_get("active_until")
-                .and_then(|v| v.parse::<i64>().ok())
-            {
-                if until < now {
-                    db.meta_del("active_session_id");
-                    db.meta_del("active_until");
-                    db.meta_del("active_token");
-                    db.meta_del("active_base");
-                }
-            }
+            let mut db = self.db.lock().unwrap();
+            let _ = db.recover_expired_lock(now);
         }
         // Don backup het han (toi da 1 lan/gio)
         if now - *last_backup_clean > 3600 * 1000 {
             *last_backup_clean = now;
             let _ = self.cleanup_expired_backups();
         }
-        if !auto_pull || cfg.group.is_none() || self.syncing.load(Ordering::SeqCst) {
+        if cfg.group.is_none() || self.syncing.load(Ordering::SeqCst) {
             return;
         }
         // Kiem tra cac IP thu cong (khong co beacon): truy van InfoReq dinh ky theo maintenance_ms.
@@ -613,9 +599,6 @@ impl NodeInner {
                         port,
                         true,
                     );
-                    if info.revision > self.current_revision() {
-                        self.trigger_pull();
-                    }
                 }
                 Err(_) => {
                     // Danh dau peer tai dia chi nay offline neu tung biet
@@ -627,11 +610,6 @@ impl NodeInner {
                     }
                 }
             }
-        }
-        let local_rev = self.current_revision();
-        let need = self.online_peers().iter().any(|p| p.revision > local_rev);
-        if need {
-            self.trigger_pull();
         }
     }
 
@@ -726,6 +704,7 @@ impl NodeInner {
             Control::SessionAvail { info } => {
                 let our_gid = self.config_snapshot().group.map(|g| g.group_id);
                 if our_gid.as_deref() == Some(info.group_id.as_str())
+                    && info.source_device == from_device
                     && info.source_device != self.config_snapshot().device_id
                 {
                     if info.revision <= self.current_revision() {
@@ -734,11 +713,10 @@ impl NodeInner {
                     self.push_event(
                         "INFO",
                         &format!(
-                            "Có phiên đồng bộ mới revision {} từ {} — đang nhận...",
+                            "Có phiên đồng bộ mới revision {} từ {} — hãy bấm Đồng bộ để nhận.",
                             info.revision, from_device
                         ),
                     );
-                    self.trigger_pull();
                 }
             }
             Control::ReportSync {
@@ -750,6 +728,9 @@ impl NodeInner {
                 total_bytes,
                 ..
             } => {
+                if device_id != from_device {
+                    return;
+                }
                 let db = self.db.lock().unwrap();
                 db.upsert_target(
                     session_id,
@@ -761,8 +742,25 @@ impl NodeInner {
                 );
             }
             Control::CancelLock { session_id } => {
+                let cfg = self.config_snapshot();
+                let Some(group) = cfg.group else { return };
+                // Only the current coordinator may release a lock, and only its
+                // authenticated owner may cancel that owner's active session.
+                if group.coordinator_id != cfg.device_id {
+                    return;
+                }
                 let db = self.db.lock().unwrap();
-                if db.meta_get("active_session_id").as_deref() == Some(session_id.as_str()) {
+                let Some(session) = db.get_session(session_id) else {
+                    return;
+                };
+                let active = db.meta_get("active_session_id");
+                let token = db.meta_get("active_token");
+                if active.as_deref() == Some(session_id.as_str())
+                    && token.as_deref() == Some(session.info.token.as_str())
+                    && session.info.group_id == group.group_id
+                    && session.info.status == "granted"
+                    && session.info.source_device == from_device
+                {
                     db.meta_del("active_session_id");
                     db.meta_del("active_until");
                     db.meta_del("active_token");

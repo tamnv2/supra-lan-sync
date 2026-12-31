@@ -36,6 +36,7 @@ const ID_DONE: usize = 1001;
 const ID_CREATE_GROUP: usize = 1010;
 const ID_JOIN_GROUP: usize = 1011;
 const ID_ADD_FOLDER: usize = 1012;
+const ID_PULL: usize = 1019;
 const ID_VERIFY: usize = 1013;
 const ID_SETTINGS: usize = 1014;
 const ID_BACKUP: usize = 1015;
@@ -244,6 +245,21 @@ fn sync_trigger(node: &Node) {
     });
 }
 
+fn pull_trigger(node: &Node) {
+    static REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if node.status_snapshot().syncing || REQUESTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    node.push_event("INFO", "Đang chủ động nhận thay đổi từ máy khác");
+    let n = node.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = n.pull_once() {
+            n.push_event("ERROR", &format!("Nhận đồng bộ thất bại: {e}"));
+        }
+        REQUESTED.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
 fn refresh_gui(g: &mut GuiState) {
     let node = g.node.clone();
     let hwnd = g.hwnd as HWND;
@@ -255,6 +271,7 @@ fn refresh_gui(g: &mut GuiState) {
             (ID_CREATE_GROUP, !joined),
             (ID_JOIN_GROUP, !joined),
             (ID_ADD_FOLDER, joined),
+            (ID_PULL, joined),
             (ID_LEAVE, joined),
             (ID_SYNC, joined && folders.iter().any(|f| f.enabled)),
         ] {
@@ -675,6 +692,9 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
         ID_SYNC | ID_TRAY_SYNC => {
             sync_trigger(&node);
         }
+        ID_PULL => {
+            pull_trigger(&node);
+        }
         ID_DONE => {}
         ID_CREATE_GROUP => {
             if node.config_snapshot().group.is_some() {
@@ -686,28 +706,21 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 );
                 return;
             }
-            let Some(v) = prompt_form(
-                hwnd,
-                "Tạo nhóm mới",
-                &[("Tên nhóm:", "Nhóm văn phòng", false)],
-            ) else {
-                return;
-            };
-            if v[0].trim().is_empty() {
-                msg_box(
-                    hwnd,
-                    "Tên nhóm không được để trống.",
-                    APP_NAME,
-                    MB_OK | MB_ICONWARNING,
-                );
-                return;
-            }
-            match node.create_group(&v[0]) {
+            // Tên nhóm là thông tin cục bộ, không cần người dùng nhập trong luồng tạo nhóm.
+            // Dùng tên thiết bị làm mặc định để nhóm vẫn dễ nhận biết trong danh sách.
+            let default_name = format!("Nhóm cục bộ — {}", node.config_snapshot().device_name);
+            match node.create_group(&default_name) {
                 Ok(code) => {
+                    let short_id: String = code
+                        .group_id
+                        .chars()
+                        .take(4)
+                        .collect::<String>()
+                        .to_uppercase();
                     let s = format!(
-                        "Đã tạo nhóm '{}'.\n\nMÃ NHÓM (chỉ hiển thị một lần — hãy lưu an toàn):\n\n{}\n\nMọi máy muốn tham gia nhóm cần nhập đúng mã này.\nKhông gửi mã nhóm qua kênh không an toàn. Có thể bấm Ctrl+C để sao chép.",
-                        v[0].trim(),
-                        code.encode()
+                        "Đã tạo nhóm '{}'.\n\nPIN NHÓM (đúng 4 chữ số): {}\n\nHãy lưu PIN này an toàn và nhập PIN trên các máy muốn tham gia. Điền thư mục đích/IP nếu cần. Sau khi tham gia, bấm “NHẬN TỪ MÁY KHÁC” để tải dữ liệu; ứng dụng không tự đồng bộ.\nKhông gửi PIN qua kênh không an toàn.",
+                        default_name.trim(),
+                        short_id
                     );
                     msg_box(hwnd, &s, "Mã nhóm", MB_OK | MB_ICONINFORMATION);
                 }
@@ -735,7 +748,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 hwnd,
                 "Tham gia nhóm",
                 &[
-                    ("Mã nhóm (SLS1-...):", "", true),
+                    ("PIN nhóm (đúng 4 chữ số):", "", false),
                     (
                         "Thư mục đích (để trống = Documents\\SupraLANSync):",
                         "",
@@ -750,6 +763,16 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
             ) else {
                 return;
             };
+            let pin = v[0].trim();
+            if pin.len() != 4 || !pin.chars().all(|c| c.is_ascii_digit()) {
+                msg_box(
+                    hwnd,
+                    "PIN nhóm phải gồm đúng 4 chữ số.",
+                    APP_NAME,
+                    MB_OK | MB_ICONWARNING,
+                );
+                return;
+            }
             let peer = v[2].trim().to_string();
             if !peer.is_empty() {
                 let _ = node.update_config(|c| {
@@ -765,7 +788,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 });
             }
             match node.join_group(
-                &v[0],
+                pin,
                 if v[1].trim().is_empty() {
                     None
                 } else {
@@ -775,11 +798,10 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 Ok(()) => {
                     msg_box(
                         hwnd,
-                        "Đã tham gia nhóm.\n\nNếu đây là máy mới, ứng dụng sẽ tự tạo thư mục đích và tải toàn bộ dữ liệu nền từ máy khác khi máy đó online. Hãy bấm 'ĐỒNG BỘ TẤT CẢ MÁY' hoặc chờ vài giây.",
+                        "Đã tham gia nhóm.\n\nNếu đây là máy mới, ứng dụng sẽ tạo thư mục đích khi cần. Hãy bấm “NHẬN TỪ MÁY KHÁC” để tải dữ liệu hoặc “GỬI THAY ĐỔI MÁY NÀY” để phát hành thay đổi của máy này. Ứng dụng không tự đồng bộ sau khi tham gia.",
                         APP_NAME,
                         MB_OK | MB_ICONINFORMATION,
                     );
-                    node.trigger_pull();
                 }
                 Err(e) => {
                     msg_box(
@@ -818,7 +840,7 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 Ok(fid) => {
                     msg_box(
                         hwnd,
-                        &format!("Đã thêm thư mục '{}'.\nFolder ID: {}\n\nBấm 'ĐỒNG BỘ TẤT CẢ MÁY' để phát hành dữ liệu lên các máy khác (chỉ khi bạn muốn).", v[0].trim(), fid),
+                        &format!("Đã thêm thư mục '{}'.\nFolder ID: {}\n\nBấm 'GỬI THAY ĐỔI MÁY NÀY' để phát hành dữ liệu lên các máy khác (chỉ khi bạn muốn).", v[0].trim(), fid),
                         APP_NAME,
                         MB_OK | MB_ICONINFORMATION,
                     );
@@ -1198,7 +1220,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         return;
     }
     let a = wide("Mở cửa sổ Supra LAN Sync");
-    let b = wide("Đồng bộ tất cả máy");
+    let b = wide("Gửi thay đổi máy này");
     let c = wide("Thoát");
     AppendMenuW(menu, MF_STRING, ID_TRAY_OPEN, a.as_ptr());
     AppendMenuW(menu, MF_STRING, ID_TRAY_SYNC, b.as_ptr());
@@ -1248,11 +1270,11 @@ unsafe fn paint_main(hwnd: HWND, hwnd_isize: isize) {
     let hdc = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut rc);
-    let surface = CreateSolidBrush(rgb(240, 244, 249));
+    let surface = CreateSolidBrush(rgb(243, 246, 250));
     FillRect(hdc, &rc, surface);
     DeleteObject(surface);
     rc.right = 184;
-    let nav = CreateSolidBrush(rgb(22, 39, 65));
+    let nav = CreateSolidBrush(rgb(24, 43, 72));
     FillRect(hdc, &rc, nav);
     DeleteObject(nav);
     GetClientRect(hwnd, &mut rc);
@@ -1262,7 +1284,7 @@ unsafe fn paint_main(hwnd: HWND, hwnd_isize: isize) {
         right: rc.right - 20,
         bottom: 105,
     };
-    let bg = CreateSolidBrush(rgb(226, 232, 240));
+    let bg = CreateSolidBrush(rgb(224, 231, 241));
     FillRect(hdc, &bar, bg);
     DeleteObject(bg as HGDIOBJ);
     let ratio = with_gui(|g| {
@@ -1331,18 +1353,18 @@ unsafe extern "system" fn main_proc(
             let id = GetDlgCtrlID(lparam as HWND) as usize;
             let side = id == 1200;
             let bg = if side {
-                rgb(22, 39, 65)
+                rgb(24, 43, 72)
             } else if id == ID_LOG_EDIT {
                 rgb(255, 255, 255)
             } else {
-                rgb(240, 244, 249)
+                rgb(243, 246, 250)
             };
             SetTextColor(
                 dc,
                 if side {
                     rgb(255, 255, 255)
                 } else {
-                    rgb(29, 52, 80)
+                    rgb(31, 55, 86)
                 },
             );
             SetBkColor(dc, bg);
@@ -1391,10 +1413,11 @@ unsafe extern "system" fn main_proc(
     }
 }
 
-const ACTIONS: [(usize, &str); 9] = [
+const ACTIONS: [(usize, &str); 10] = [
     (ID_CREATE_GROUP, "Tạo nhóm"),
     (ID_JOIN_GROUP, "Tham gia nhóm"),
     (ID_ADD_FOLDER, "Thêm thư mục"),
+    (ID_PULL, "Nhận từ máy khác"),
     (ID_VERIFY, "Kiểm tra thay đổi"),
     (ID_CONFLICTS, "Xử lý xung đột"),
     (ID_BACKUP, "Bản sao lưu"),
@@ -1409,7 +1432,7 @@ unsafe fn ui_font(bold: bool) -> usize {
     let slot = if bold { &TITLE } else { &NORMAL };
     *slot.get_or_init(|| {
         CreateFontW(
-            if bold { -17 } else { -14 },
+            if bold { -18 } else { -15 },
             0,
             0,
             0,
@@ -1437,8 +1460,8 @@ unsafe fn draw_button(param: LPARAM) -> LRESULT {
         (true, true, _) => rgb(215, 224, 236),
         (true, false, true) => rgb(20, 67, 170),
         (true, false, false) => rgb(28, 91, 207),
-        (false, _, true) => rgb(54, 87, 135),
-        _ => rgb(32, 54, 85),
+        (false, _, true) => rgb(52, 88, 139),
+        _ => rgb(30, 56, 91),
     };
     let brush = CreateSolidBrush(bg);
     let mut rc = item.rcItem;
@@ -1528,7 +1551,10 @@ fn create_children(hwnd: HWND) -> Result<(), String> {
         ] {
             add("STATIC", title, 0x4000 | 0x80, id)?;
         }
-        for (id, title) in ACTIONS.into_iter().chain([(ID_SYNC, "Đồng bộ tất cả máy")]) {
+        for (id, title) in ACTIONS
+            .into_iter()
+            .chain([(ID_SYNC, "Gửi thay đổi máy này")])
+        {
             add("BUTTON", title, BS_OWNERDRAW as u32 | WS_TABSTOP, id)?;
         }
         for id in [ID_DEVICES, ID_FOLDERS, ID_CONFLICT_LIST] {
@@ -1599,8 +1625,14 @@ pub fn run_gui() -> Result<(), String> {
     }
     let paths = crate::config::AppPaths::resolve(None);
     let node = Node::open(paths)?;
-    node.start(true, true)?;
-    node.push_event("INFO", &format!("Supra LAN Sync {} đã khởi động. Đồng bộ chỉ chạy khi bạn bấm nút hoặc khi máy khác phát hành phiên mới.", APP_VERSION));
+    node.start(true)?;
+    node.push_event(
+        "INFO",
+        &format!(
+            "Supra LAN Sync {} đã khởi động. Đồng bộ chỉ chạy khi bạn bấm nút.",
+            APP_VERSION
+        ),
+    );
     unsafe {
         let hinst = GetModuleHandleW(null());
         let cls = wide(CLASS_MAIN);

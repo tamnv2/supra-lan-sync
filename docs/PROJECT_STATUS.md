@@ -1,10 +1,14 @@
-## 1.0.2 • Cập nhật thư viện
+## 1.0.3 • PIN nhóm và đồng bộ thủ công
 
-- Thay thế bản 1.0.1. Nâng rusqlite lên 0.44.0 và libsqlite3-sys lên 0.41.0 để xử lý RUSTSEC-2026-0459. Thay chrono bằng jiff.
+- Bản 1.0.3 thay thế bản lịch sử 1.0.2. PIN nhóm 4 chữ số giúp nhập nhanh trong mạng LAN cá nhân; mã SLS1 cũ vẫn tương thích. Vì định dạng nhóm mới thay đổi khóa, giao thức v3 từ chối node 1.0.2; cần nâng cấp toàn bộ máy trong nhóm trước khi đồng bộ. Nâng rusqlite lên 0.44.0 và libsqlite3-sys lên 0.41.0 để xử lý RUSTSEC-2026-0459. Thay chrono bằng jiff. Đồng bộ vẫn hoàn toàn thủ công: nút **Gửi thay đổi máy này** chỉ phát hành thay đổi của máy đang bấm; máy nhận phải chủ động bấm **Nhận từ máy khác** hoặc chạy `--pull`.
 - CI và bước đóng gói kiểm tra Cargo.lock bằng cargo-audit. Dừng nếu không tải hoặc không đọc được cơ sở dữ liệu cảnh báo.
-- Giữ nguyên giao thức 2, mã nhóm và đường dẫn dữ liệu của 1.0.1. Các giới hạn thực địa của 1.0.1 vẫn áp dụng.
+- Giao thức tăng lên v3 vì định dạng PIN nhóm 4 chữ số không tương thích với node 1.0.2. Cần nâng cấp tất cả máy trong cùng nhóm; đường dẫn dữ liệu và các giới hạn thực địa cũ vẫn áp dụng.
+- Hardening bổ sung: giới hạn chunk 256 KiB khi gửi/nhận; xác thực protocol, metadata beacon và cổng TCP; ràng buộc thông báo phiên, báo cáo đồng bộ và hủy khóa với peer đã xác thực; dọn staging rồi thử lại từ offset 0; từ chối tên thiết bị Windows, component rỗng, dấu chấm/khoảng trắng cuối và UNC path.
+- Bộ kiểm thử cục bộ Windows ngày 2027-01-01: `cargo test --locked --no-fail-fast` **38 unit + 13 integration PASS**; `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings` và `cargo metadata --locked --no-deps` cũng PASS. Đây là bằng chứng cục bộ, chưa thay thế kết quả CI.
+- Artifact cục bộ trong `dist/` (chưa phải GitHub Release): `SupraLANSync.exe`, `SupraLANSync_Setup_1.0.3.exe`, `SHA256SUMS.txt` và `release-manifest.json`. Đối chiếu SHA-256 trong `SHA256SUMS.txt`; installer local dùng Inno Setup 7.1.1, không tương đương Inno Setup 6 của CI. Installer và EXE vẫn unsigned.
+- **Trạng thái:** `READY_FOR_FIELD_TEST`. Chưa có xác nhận GitHub Release v1.0.3 hoặc nghiệm thu thực địa.
 
-## 1.0.1 • Windows x64
+## Hồ sơ lịch sử của bản 1.0.1 • Windows x64
 
 - Đọc giá trị Unicode trước khi đóng hộp thoại. Sửa tạo nhóm, nhập mã, thêm thư mục, cài đặt và khôi phục.
 - Bố cục co giãn, thanh thao tác bên trái, sửa tên và bộ lọc khi nhấp đúp thư mục.

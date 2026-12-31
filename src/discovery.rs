@@ -1,6 +1,7 @@
 //! Phat hien thiet bi trong LAN qua UDP broadcast dinh ky (5 giay/lan, chi metadata nho).
 //! Khong bao gio gui ma nhom, khoa bi mat hay thong tin xac thuc trong goi tin.
 
+use crate::model::PROTOCOL_VERSION;
 use crate::util::now_ms;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -14,6 +15,7 @@ pub const BEACON_INTERVAL_SECS: u64 = 5;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Beacon {
     pub magic: String,
+    pub protocol: u32,
     pub group_id: String,
     pub device_id: String,
     pub device_name: String,
@@ -31,7 +33,16 @@ pub fn decode_beacon(data: &[u8]) -> Option<Beacon> {
         return None;
     }
     let b: Beacon = serde_json::from_slice(data).ok()?;
-    if b.magic != BEACON_MAGIC || b.group_id.is_empty() || b.device_id.is_empty() {
+    if b.magic != BEACON_MAGIC
+        || b.protocol != PROTOCOL_VERSION
+        || b.group_id.is_empty()
+        || b.group_id.len() > 128
+        || b.device_id.is_empty()
+        || b.device_id.len() > 128
+        || b.device_name.len() > 256
+        || b.app_version.len() > 64
+        || b.tcp_port == 0
+    {
         return None;
     }
     Some(b)
@@ -93,6 +104,7 @@ mod tests {
     fn beacon_roundtrip_and_reject_garbage() {
         let b = Beacon {
             magic: BEACON_MAGIC.into(),
+            protocol: PROTOCOL_VERSION,
             group_id: "abc".into(),
             device_id: "dev1".into(),
             device_name: "May A".into(),
@@ -107,5 +119,13 @@ mod tests {
         let mut bad = b.clone();
         bad.magic = "OTHER".into();
         assert!(decode_beacon(&encode_beacon(&bad)).is_none());
+
+        let mut wrong_protocol = b.clone();
+        wrong_protocol.protocol = PROTOCOL_VERSION + 1;
+        assert!(decode_beacon(&encode_beacon(&wrong_protocol)).is_none());
+
+        let mut bad_port = b;
+        bad_port.tcp_port = 0;
+        assert!(decode_beacon(&encode_beacon(&bad_port)).is_none());
     }
 }

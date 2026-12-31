@@ -1,4 +1,4 @@
-# Đặc tả v1.0.0 — ĐÃ KHÓA
+# Đặc tả lịch sử v1.0.0 — ĐÃ KHÓA
 
 Trạng thái: `LOCKED_v1.0.0` · Ngày khóa: 2026-12-30 · Sản phẩm: **Supra LAN Sync 1.0.0** (Windows 10/11 x64).
 

@@ -6,7 +6,7 @@ use supra_lan_sync::model::{APP_NAME, APP_VERSION};
 use supra_lan_sync::node::{parse_manual_peer, Node};
 
 const HELP: &str = "\
-Supra LAN Sync 1.0.2 — đồng bộ dữ liệu LAN ngang hàng (Windows 10/11 x64)
+Supra LAN Sync 1.0.3 — đồng bộ dữ liệu LAN ngang hàng (Windows 10/11 x64)
 
 Cách dùng:
   SupraLANSync                         Mở giao diện đồ họa (mặc định)
@@ -18,8 +18,8 @@ Cách dùng:
 Tùy chọn --headless:
   --home DIR              Thư mục dữ liệu ứng dụng (mặc định %LOCALAPPDATA%\\SupraLANSync)
   --name TEN_MAY          Đặt tên thiết bị
-  --create-group TEN_NHOM Tạo nhóm mới và in mã nhóm (chỉ in một lần)
-  --join MA_NHOM          Tham gia nhóm bằng mã nhóm
+  --create-group TEN_NHOM Tạo nhóm mới và in PIN 4 chữ số
+  --join PIN              Tham gia nhóm bằng PIN 4 chữ số
   --root DIR              Thư mục đích khi tham gia nhóm (mặc định Documents\\SupraLANSync)
   --peer IP[:PORT]        Thêm địa chỉ máy khác (có thể lặp lại nhiều lần)
   --add-folder TEN=DIR    Thêm thư mục đồng bộ (có thể lặp lại)
@@ -28,7 +28,7 @@ Tùy chọn --headless:
   --pull                  Chỉ nhận phiên bản mới nhất từ máy khác rồi thoát
   --wait-rev N --timeout S  Chờ đạt revision N (giây, mặc định 30)
   --status                In trạng thái nhóm, thiết bị, thư mục
-  --seconds N             Ở chế độ nền trong N giây để tự động nhận/gửi (mặc định 0)
+  --seconds N             Giữ tiến trình nền N giây để chờ thao tác mạng (mặc định 0)
   --discovery             Bật phát hiện UDP broadcast (mặc định TẮT ở headless)
 ";
 
@@ -153,7 +153,7 @@ fn run_headless(args: &[String]) -> Result<(), String> {
         let code = node.create_group(group_name)?;
         println!("Đã tạo nhóm '{group_name}'.");
         println!(
-            "MÃ NHÓM (chỉ hiển thị lần này — hãy lưu an toàn): {}",
+            "PIN NHÓM 4 CHỮ SỐ (chỉ hiển thị lần này — hãy lưu an toàn): {}",
             code.encode()
         );
     }
@@ -165,7 +165,7 @@ fn run_headless(args: &[String]) -> Result<(), String> {
         let fid = node.add_folder(name, dir, h.excludes.clone())?;
         println!("Đã thêm thư mục '{name}' → {dir} (Folder ID {fid})");
     }
-    let started = node.start(h.discovery, true);
+    let started = node.start(h.discovery);
     if let Err(e) = started {
         eprintln!("Cảnh báo: không khởi động được mạng nội bộ: {e}");
     }

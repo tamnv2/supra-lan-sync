@@ -274,3 +274,48 @@ pub fn documents_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::validate_rel_path;
+
+    #[test]
+    fn rejects_windows_reserved_device_names() {
+        for path in ["CON", "con.txt", "nested\\AUX.log"] {
+            assert!(
+                validate_rel_path(path).is_err(),
+                "accepted reserved path: {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_trailing_dot_or_space_in_components() {
+        for path in ["name.", "name ", "nested\\file.", "nested\\file "] {
+            assert!(
+                validate_rel_path(path).is_err(),
+                "accepted trailing dot/space path: {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_empty_path_components() {
+        for path in ["dir//file", "dir\\\\file", "//file"] {
+            assert!(
+                validate_rel_path(path).is_err(),
+                "accepted empty component: {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unc_paths() {
+        for path in [r"\\server\share\file.txt", "//server/share/file.txt"] {
+            assert!(
+                validate_rel_path(path).is_err(),
+                "accepted UNC path: {path}"
+            );
+        }
+    }
+}

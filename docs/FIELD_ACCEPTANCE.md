@@ -1,4 +1,4 @@
-# Nghiệm thu thực địa — Supra LAN Sync v1.0.0
+# Nghiệm thu thực địa — Supra LAN Sync v1.0.3
 
 Trạng thái hiện tại: **CHƯA THỰC HIỆN** (`READY_FOR_FIELD_TEST`).
 
@@ -6,7 +6,7 @@ Trạng thái hiện tại: **CHƯA THỰC HIỆN** (`READY_FOR_FIELD_TEST`).
 
 - 3 PC Windows 10/11 x64 cùng một mạng LAN (cùng subnet, cho phép broadcast UDP; hoặc chuẩn bị dùng IP thủ công).
 - Tài khoản Windows thông thường (không cần admin để chạy; chỉ cần admin khi cài/firewall).
-- Tải `SupraLANSync_Setup_1.0.0.exe` và `SHA256SUMS.txt` từ GitHub Releases; đối chiếu SHA-256.
+- Tải `SupraLANSync_Setup_1.0.3.exe` và `SHA256SUMS.txt` từ GitHub Releases; đối chiếu SHA-256.
 - Ghi lại: ngày giờ, tên 3 máy, loại mạng (Private/Domain), hash installer, người thực hiện.
 
 > Cảnh báo: bộ cài **unsigned** — SmartScreen sẽ hiện “Windows protected your PC”. Chỉ chọn “More info → Run anyway” sau khi đã kiểm tra SHA-256.
@@ -31,7 +31,7 @@ Trạng thái hiện tại: **CHƯA THỰC HIỆN** (`READY_FOR_FIELD_TEST`).
 
 | # | Bước | Kỳ vọng | KQ | Ghi chú |
 | --- | --- | --- | --- | --- |
-| B1 | Máy A: Tạo nhóm “Nghiệm thu”, sao chép mã `SLS1-...` | Hiện mã một lần, có thể sao chép | [ ] | |
+| B1 | Máy A: Tạo nhóm “Nghiệm thu”, ghi PIN 4 chữ số | Hiện PIN một lần; nhập được trên máy khác | [ ] | |
 | B2 | Máy B: Tham gia bằng mã đúng, chọn thư mục đích | Vào nhóm, thấy Máy A trong danh sách thiết bị | [ ] | |
 | B3 | Máy C: Tham gia bằng mã đúng | Vào nhóm | [ ] | |
 | B4 | Máy X (hoặc sửa mã sai 1 ký tự): thử tham gia | Không nhận dữ liệu, báo lỗi xác thực | [ ] | |
@@ -80,7 +80,7 @@ Trạng thái hiện tại: **CHƯA THỰC HIỆN** (`READY_FOR_FIELD_TEST`).
 | --- | --- | --- | --- | --- |
 | G1 | Chuyển lần lượt 3 chế độ Tiết kiệm / Cân bằng / Tối đa, đồng bộ bộ fixture nhỏ (~20 MB) | Tốc độ/tài nguyên khác biệt hợp lý; không lỗi | [ ] | Saver: ___ Balanced: ___ Max: ___ |
 | G2 | Kiểm tra nhật ký (log) | Có file log xoay vòng, không thấy mã nhóm/khóa/nội dung file | [ ] | |
-| G3 | Nâng cấp: chạy lại installer phiên bản 1.0.0 (cài đè) | Giữ nguyên nhóm, cấu hình, backup, log; dữ liệu đồng bộ còn nguyên | [ ] | |
+| G3 | Nâng cấp: chạy lại installer phiên bản 1.0.3 (cài đè toàn bộ máy cùng nhóm) | Giữ nguyên nhóm, cấu hình, backup, log; dữ liệu đồng bộ còn nguyên | [ ] | |
 
 ### H. Gỡ cài đặt
 

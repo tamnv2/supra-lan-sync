@@ -3,14 +3,14 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: [".github/releases/v1.0.2"]
+    paths: [".github/releases/v1.0.3"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (must match Cargo.toml version, e.g. v1.0.2)"
+        description: "Release tag (must match Cargo.toml version, e.g. v1.0.3)"
         required: true
-        default: "v1.0.2"
+        default: "v1.0.3"
         type: string
 
 permissions:
@@ -42,13 +42,25 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.0.2 -Raw).Trim() }
+          $tag = if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { (Get-Content .github/releases/v1.0.3 -Raw).Trim() }
           $meta = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if (-not $tag.StartsWith("v")) { throw "Tag must start with v (got: $tag)" }
           if ($tag -ne "v$meta") { throw "Tag $tag does not match Cargo.toml version $meta" }
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$meta" >> $env:GITHUB_OUTPUT
           Write-Host "Releasing $tag (version $meta)"
+
+      - name: Assert installer version matches Cargo
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cargoVersion = "${{ steps.ver.outputs.version }}"
+          $installer = Get-Content "installer\supra-lan-sync.iss" -Raw
+          $match = [regex]::Match($installer, '(?m)^#define\s+MyAppVersion\s+"([^"]+)"')
+          if (-not $match.Success) { throw "MyAppVersion is missing from installer\supra-lan-sync.iss" }
+          $installerVersion = $match.Groups[1].Value
+          if ($installerVersion -ne $cargoVersion) { throw "Installer version $installerVersion does not match Cargo.toml version $cargoVersion" }
+          Write-Host "Installer version $installerVersion matches Cargo.toml version $cargoVersion"
 
       - name: Install pinned Rust stable
         uses: dtolnay/rust-toolchain@master
@@ -201,8 +213,8 @@ jobs:
           $notes = @"
           Supra LAN Sync $version (Windows 10/11 x64) - unsigned build
 
-          Thay thế v1.0.1. Nâng cấp SQLite, kiểm tra RustSec bắt buộc trước khi phát hành.
-          Cập nhật tất cả máy cùng lúc. Giao thức v2 yêu cầu máy điều phối trực tuyến khi phát hành phiên mới.
+          Bản 1.0.3 đơn giản hóa mã PIN nhóm và đồng bộ thủ công, kiểm tra RustSec bắt buộc trước khi phát hành.
+          Cập nhật tất cả máy cùng lúc. Giao thức v3 yêu cầu máy điều phối trực tuyến khi phát hành phiên mới.
           Sửa lỗi mất nội dung khi bấm OK, bố cục co giãn, đồng bộ nhiều thư mục và bảo vệ file cục bộ.
           Chưa nghiệm thu trên 3 máy vật lý với 54 GB. Xem docs/PROJECT_STATUS.md.
 
@@ -216,8 +228,23 @@ jobs:
           Verify the SHA-256 in SHA256SUMS.txt before running. Status: READY_FOR_FIELD_TEST (not field-verified).
           "@
           $notes | Set-Content -Path "dist\release-notes.md" -Encoding utf8
-          gh release create $tag "dist\SupraLANSync_Setup_$version.exe" "dist\SupraLANSync.exe" "dist\SHA256SUMS.txt" "dist\release-manifest.json" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Supra LAN Sync $version" --notes-file "dist\release-notes.md"
-          if ($LASTEXITCODE -ne 0) { throw "Release creation failed" }
+          $assets = @(
+            "dist\SupraLANSync_Setup_$version.exe"
+            "dist\SupraLANSync.exe"
+            "dist\SHA256SUMS.txt"
+            "dist\release-manifest.json"
+          )
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists; refreshing metadata and assets"
+            gh release edit $tag --repo "${{ github.repository }}" --title "Supra LAN Sync $version" --notes-file "dist\release-notes.md"
+            if ($LASTEXITCODE -ne 0) { throw "Release metadata update failed" }
+            gh release upload $tag $assets --repo "${{ github.repository }}" --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Release asset upload failed" }
+          } else {
+            gh release create $tag $assets --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Supra LAN Sync $version" --notes-file "dist\release-notes.md"
+            if ($LASTEXITCODE -ne 0) { throw "Release creation failed" }
+          }
           $published = gh release view $tag --json url,assets,tagName,isDraft | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $published.isDraft -or $published.tagName -ne $tag) { throw "Release verification failed" }
           foreach ($file in @("SupraLANSync_Setup_$version.exe","SupraLANSync.exe","release-manifest.json","SHA256SUMS.txt")) {

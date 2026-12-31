@@ -65,6 +65,14 @@ fn remove_file_force(p: &Path) {
     let _ = fs::remove_file(p);
 }
 
+fn reset_staging_for_retry(staging: &Path) -> Result<(), String> {
+    if staging.try_exists().map_err(|e| e.to_string())? {
+        clear_readonly(staging);
+        fs::remove_file(staging).map_err(|e| format!("không xóa staging để thử lại: {e}"))?;
+    }
+    Ok(())
+}
+
 impl NodeInner {
     // ------------------------------------------------------------------
     // Entry point
@@ -646,7 +654,7 @@ impl NodeInner {
             .iter()
             .map(|e| ((&e.folder_id, &e.path), e))
             .collect();
-        let order = sort_changes(&detail.changes);
+        let order = sort_changes(&detail.changes, &old_entries);
         let device_id = cfg.device_id.clone();
         let apply_result: Result<(), String> = (|| {
             for ch in order {
@@ -967,12 +975,28 @@ impl NodeInner {
             }
             match self.fetch_from_peer(ip, *port, revision, entry, staging, on_bytes) {
                 Ok(()) => return Ok(()),
-                Err(e) => {
-                    last = format!("{ip}:{port}: {e}");
-                    logging::warn(
-                        "fetch",
-                        &format!("tải {} từ {}:{} lỗi: {}", entry.path, ip, port, e),
-                    );
+                Err(first_err) => {
+                    // A failed connection may leave a truncated/corrupt prefix.
+                    // Never resume that unknown prefix from another request: retry
+                    // the same provider once from offset zero before moving on.
+                    let retry = reset_staging_for_retry(staging).and_then(|_| {
+                        self.fetch_from_peer(ip, *port, revision, entry, staging, on_bytes)
+                    });
+                    match retry {
+                        Ok(()) => return Ok(()),
+                        Err(e) => {
+                            // Do not carry an unverified prefix into the next provider.
+                            let cleanup = reset_staging_for_retry(staging);
+                            last = format!("{ip}:{port}: lần 1: {first_err}; lần 2: {e}");
+                            if let Err(cleanup_err) = cleanup {
+                                last.push_str(&format!("; dọn staging lỗi: {cleanup_err}"));
+                            }
+                            logging::warn(
+                                "fetch",
+                                &format!("tải {} từ {}:{} lỗi: {}", entry.path, ip, port, last),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -1769,14 +1793,28 @@ impl NodeInner {
     }
 }
 
-fn sort_changes(changes: &[Change]) -> Vec<&Change> {
+fn sort_changes<'a>(changes: &'a [Change], old_entries: &[FileEntry]) -> Vec<&'a Change> {
     let mut del_files: Vec<&Change> = Vec::new();
     let mut del_dirs: Vec<&Change> = Vec::new();
     let mut up_dirs: Vec<&Change> = Vec::new();
     let mut up_files: Vec<&Change> = Vec::new();
     for ch in changes {
         match ch.kind {
-            ChangeKind::Delete => del_files.push(ch),
+            ChangeKind::Delete => {
+                // Delete changes do not carry an entry. Use the verified old
+                // manifest to distinguish directories from files before
+                // ordering them, otherwise nested directories can be visited
+                // before their children and fail to remove.
+                let old_kind = old_entries
+                    .iter()
+                    .find(|e| e.folder_id == ch.folder_id && e.path == ch.path)
+                    .map(|e| e.kind);
+                if old_kind == Some(EntryKind::Dir) {
+                    del_dirs.push(ch);
+                } else {
+                    del_files.push(ch);
+                }
+            }
             ChangeKind::Upsert => match ch.entry.as_ref().map(|e| e.kind) {
                 Some(EntryKind::Dir) => up_dirs.push(ch),
                 _ => up_files.push(ch),
@@ -1789,9 +1827,11 @@ fn sort_changes(changes: &[Change]) -> Vec<&Change> {
             .then_with(|| a.path.cmp(&b.path))
     });
     del_dirs.sort_by(|a, b| {
-        a.folder_id
-            .cmp(&b.folder_id)
-            .then_with(|| b.path.cmp(&a.path))
+        a.folder_id.cmp(&b.folder_id).then_with(|| {
+            path_depth(&b.path)
+                .cmp(&path_depth(&a.path))
+                .then_with(|| b.path.cmp(&a.path))
+        })
     });
     up_dirs.sort_by(|a, b| {
         a.folder_id
@@ -1811,9 +1851,88 @@ fn sort_changes(changes: &[Change]) -> Vec<&Change> {
     out
 }
 
+fn path_depth(path: &str) -> usize {
+    path.split('/').count()
+}
+
 /// Kiem tra file co ton tai va dung hash khong (dung cho kiem thu/xac minh).
 pub fn file_matches_hash(path: &Path, hash: &str) -> bool {
     scan::hash_file(path, backup::COPY_BUF)
         .map(|(_, h)| h == hash)
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{reset_staging_for_retry, sort_changes};
+    use crate::model::{Change, ChangeKind, EntryKind, FileEntry};
+    use std::fs;
+
+    #[test]
+    fn retry_reset_removes_partial_staging_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("partial.part");
+        fs::write(&staging, b"truncated prefix").unwrap();
+
+        reset_staging_for_retry(&staging).unwrap();
+
+        assert!(!staging.exists());
+    }
+
+    #[test]
+    fn retry_reset_is_idempotent_when_staging_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("missing.part");
+
+        reset_staging_for_retry(&staging).unwrap();
+
+        assert!(!staging.exists());
+    }
+
+    #[test]
+    fn deleted_directories_are_classified_from_old_manifest_and_sorted_deepest_first() {
+        let delete = |path: &str| Change {
+            folder_id: "folder".into(),
+            path: path.into(),
+            kind: ChangeKind::Delete,
+            entry: None,
+        };
+        let changes = vec![
+            delete("tree"),
+            delete("tree/nested"),
+            delete("tree/nested/file"),
+        ];
+        let old_entries = vec![
+            FileEntry {
+                folder_id: "folder".into(),
+                path: "tree".into(),
+                kind: EntryKind::Dir,
+                size: 0,
+                mtime_ms: 0,
+                hash: String::new(),
+            },
+            FileEntry {
+                folder_id: "folder".into(),
+                path: "tree/nested".into(),
+                kind: EntryKind::Dir,
+                size: 0,
+                mtime_ms: 0,
+                hash: String::new(),
+            },
+            FileEntry {
+                folder_id: "folder".into(),
+                path: "tree/nested/file".into(),
+                kind: EntryKind::File,
+                size: 1,
+                mtime_ms: 0,
+                hash: "0".repeat(64),
+            },
+        ];
+
+        let ordered: Vec<_> = sort_changes(&changes, &old_entries)
+            .into_iter()
+            .map(|change| change.path.as_str())
+            .collect();
+        assert_eq!(ordered, ["tree/nested/file", "tree/nested", "tree"]);
+    }
 }
