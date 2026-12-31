@@ -766,7 +766,10 @@ unsafe fn handle_command(hwnd: HWND, id: usize) {
                 &[
                     (
                         "PIN nhóm (đúng 4 chữ số):",
-                        discovered.first().map(|g| g.group_id.as_str()).unwrap_or(""),
+                        discovered
+                            .first()
+                            .map(|g| g.group_id.as_str())
+                            .unwrap_or(""),
                         false,
                     ),
                     (
