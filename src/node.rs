@@ -454,9 +454,7 @@ impl Node {
             }
             return;
         };
-        if g.group_id != b.group_id
-            || b.device_id == cfg.device_id
-            || b.app_version != APP_VERSION
+        if g.group_id != b.group_id || b.device_id == cfg.device_id || b.app_version != APP_VERSION
         {
             return;
         }
