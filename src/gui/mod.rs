@@ -1497,6 +1497,9 @@ unsafe fn arrange(hwnd: HWND) {
     GetClientRect(hwnd, &mut r);
     let w = (r.right - 224).max(500);
     let h = (r.bottom - 224).max(188);
+    // Keep every left-rail action inside the smallest supported window.
+    let action_step = ((r.bottom - 72) / ACTIONS.len() as i32).clamp(34, 42);
+    let action_height = (action_step - 4).max(30);
     let half = (w - 16) / 2;
     let top = 146;
     let grid = h / 2;
@@ -1511,7 +1514,7 @@ unsafe fn arrange(hwnd: HWND) {
     };
     place(1200, 16, 21, 164, 26);
     for (i, (id, _)) in ACTIONS.iter().enumerate() {
-        place(*id, 12, 64 + i as i32 * 42, 160, 35);
+        place(*id, 12, 64 + i as i32 * action_step, 160, action_height);
     }
     place(ID_SYNC, r.right - 196, 18, 176, 40);
     place(ID_STATUS, 204, 16, w - 188, 24);

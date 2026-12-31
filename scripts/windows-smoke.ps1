@@ -5,6 +5,8 @@ using System;
 using System.Runtime.InteropServices;
 public static class DesktopTest {
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,IntPtr title);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, IntPtr title);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr hwnd,string text);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd,int msg,IntPtr wp,string text);
@@ -23,23 +25,30 @@ public static class DesktopTest {
   }
 }
 '@
-function Wait-WindowClass($cls) {
+function Wait-WindowClass($cls, [int]$ProcessId) {
     for ($i=0; $i -lt 100; $i++) {
-        $h = [DesktopTest]::FindWindow($cls,0)
-        if ($h -ne 0) {return $h}
+        $h = [IntPtr]::Zero
+        while ($true) {
+            $h = [DesktopTest]::FindWindowEx([IntPtr]::Zero,$h,$cls,[IntPtr]::Zero)
+            if ($h -eq [IntPtr]::Zero) { break }
+            [uint32]$owner = 0
+            [void][DesktopTest]::GetWindowThreadProcessId($h,[ref]$owner)
+            if ($owner -eq $ProcessId) {return $h}
+        }
         Start-Sleep -Milliseconds 100
     }
     throw "Window did not open $cls"
 }
 $old = $env:LOCALAPPDATA
-$env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+$tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+$env:LOCALAPPDATA = Join-Path $tempRoot ([guid]::NewGuid().ToString())
 $proc = Start-Process -FilePath $Exe -PassThru
 try {
-    $window = Wait-WindowClass 'SupraLANSyncMainWnd'
+    $window = Wait-WindowClass 'SupraLANSyncMainWnd' $proc.Id
     Start-Sleep -Milliseconds 800
     foreach ($size in @(@(754,508),@(900,690),@(1280,720))) {
         [void][DesktopTest]::MoveWindow($window,0,0,$size[0],$size[1],$true)
-        foreach($id in @(1000,1100,1101,1102,1110,1111,1112,1120) + (1010..1018)) {
+        foreach($id in @(1000,1100,1101,1102,1110,1111,1112,1120) + (1010..1019)) {
             [DesktopTest]::Verify($window,$id)
         }
         Write-Host "Layout passed $size"
@@ -56,16 +65,10 @@ try {
         }
     }
     [void][DesktopTest]::PostMessage([DesktopTest]::GetDlgItem($window,1010),0xf5,0,0)
-    $form = Wait-WindowClass 'SupraLANSyncFormWnd'
-    Start-Sleep -Milliseconds 250
-    foreach($id in 1,2,100) {[DesktopTest]::Verify($form,$id)}
-    $name = '  Nhóm Hưng Yên 1291  '
-    if (![DesktopTest]::SendMessage([DesktopTest]::GetDlgItem($form,100),12,0,$name).ToInt64()) {throw 'Text entry failed'}
-    [void][DesktopTest]::PostMessage([DesktopTest]::GetDlgItem($form,1),0xf5,0,0)
     $file = Join-Path $env:LOCALAPPDATA 'SupraLANSync/config.json'
     for ($i=0; $i -lt 100; $i++) {
-        if ((Test-Path $file) -and (Get-Content $file -Raw | ConvertFrom-Json).group.name -ceq $name.Trim()) {
-            Write-Host 'PASS Win32 group creation and config persistence'
+        if ((Test-Path $file) -and (Get-Content $file -Raw | ConvertFrom-Json).group.group_id -match '^\d{4}$') {
+            Write-Host 'PASS Win32 four-digit group creation and config persistence'
             return
         }
         Start-Sleep -Milliseconds 150
