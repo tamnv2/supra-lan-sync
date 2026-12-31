@@ -78,7 +78,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-CI (`.github/workflows/ci.yml`) chạy tự động khi push/PR/lệnh tay. Xem trạng thái artifact phát hành thực tế trong [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md); không suy ra có release v1.1.0 chỉ từ tài liệu này.
+CI (`.github/workflows/ci.yml`) chạy tự động khi push/PR/lệnh tay. Bản v1.1.0 đã được phát hành; xem hash và trạng thái nghiệm thu thực địa trong [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
 
 > **Lưu ý:** không chạy build release nặng trên máy người dùng; mọi biên dịch/đóng gói thực hiện trên GitHub Actions runner `windows-latest`.
 

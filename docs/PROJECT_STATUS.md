@@ -5,8 +5,9 @@
 - `Cargo.toml` khai báo phiên bản mã nguồn `1.1.0`. Mỗi máy chỉ có một thư mục cục bộ: thêm thư mục thứ hai bị từ chối; cấu hình nhiều thư mục kế thừa bị chặn an toàn khi gửi và nhận, không tự xóa dữ liệu hay cấu hình.
 - Khi người dùng nguồn bấm gửi, `SessionAvail` đánh thức peer đang online để nhận an toàn. Máy nhận không tự phát hành dữ liệu cục bộ hoặc đồng bộ ngược. Máy offline lúc nguồn gửi phải được người dùng bấm nhận hoặc chạy `--pull` sau khi online.
 - UDP discovery bật mặc định cả GUI và `--headless`; `--peer IP[:PORT]` là phương án thủ công khi broadcast không khả dụng.
-- Bằng chứng tự động hiện có gồm integration test `source_push_arrives_automatically_and_second_root_is_rejected`; tài liệu này không thay thế việc chạy lại bộ test trong nhánh hiện tại.
-- **Trạng thái:** `READY_FOR_FIELD_TEST`. Chưa có biên bản nghiệm thu LAN 3 máy cho hành vi v1.1.0, vì vậy không có tuyên bố `FIELD_PASS`. Thông tin release 1.0.4 dưới đây là hồ sơ lịch sử, không phải xác nhận artifact v1.1.0.
+- Bằng chứng tự động gồm integration test `source_push_arrives_automatically_and_second_root_is_rejected`; `cargo test --locked --no-fail-fast` đã PASS với **40 unit + 13 integration**, cùng fmt, clippy và build MSVC x64.
+- GitHub Release [v1.1.0](https://github.com/tamnv2/supra-lan-sync/releases/tag/v1.1.0) đã publish từ commit `f5e7f8d`; workflow release Windows [53025945355](https://github.com/tamnv2/supra-lan-sync/actions/runs/53025945355) PASS. SHA-256: `SupraLANSync.exe` `e1f638d6c3d9881da87f037f85c7446a5f0f7f716e40dcb1c4e4d7f5f74f31d5`; `SupraLANSync_Setup_1.1.0.exe` `dbb29d28fb953b3c74402cd68c6f5df157005c206b88cb6e94ef09a1ddcdd42c`.
+- **Trạng thái:** `READY_FOR_FIELD_TEST`. Đã có artifact phát hành v1.1.0 nhưng chưa có biên bản nghiệm thu LAN 3 máy, vì vậy không có tuyên bố `FIELD_PASS`. Thông tin release 1.0.4 dưới đây là hồ sơ lịch sử.
 
 ## Hồ sơ lịch sử 1.0.4 • Bố cục đồng bộ thủ công
 
