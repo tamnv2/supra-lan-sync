@@ -6,7 +6,7 @@
 - Hardening bổ sung: giới hạn chunk 256 KiB khi gửi/nhận; xác thực protocol, metadata beacon và cổng TCP; ràng buộc thông báo phiên, báo cáo đồng bộ và hủy khóa với peer đã xác thực; dọn staging rồi thử lại từ offset 0; từ chối tên thiết bị Windows, component rỗng, dấu chấm/khoảng trắng cuối và UNC path.
 - Bộ kiểm thử cục bộ Windows ngày 2027-01-01: `cargo test --locked --no-fail-fast` **38 unit + 13 integration PASS**; `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings` và `cargo metadata --locked --no-deps` cũng PASS. Đây là bằng chứng cục bộ, chưa thay thế kết quả CI.
 - Artifact cục bộ trong `dist/` (chưa phải GitHub Release): `SupraLANSync.exe`, `SupraLANSync_Setup_1.0.4.exe`, `SHA256SUMS.txt` và `release-manifest.json`. Đối chiếu SHA-256 trong `SHA256SUMS.txt`; installer local dùng Inno Setup 7.1.1, không tương đương Inno Setup 6 của CI. Installer và EXE vẫn unsigned.
-- **Trạng thái:** `READY_FOR_FIELD_TEST`. Chưa có xác nhận GitHub Release v1.0.4 hoặc nghiệm thu thực địa.
+- **Trạng thái:** `READY_FOR_FIELD_TEST`. GitHub Release [v1.0.4](https://github.com/tamnv2/supra-lan-sync/releases/tag/v1.0.4) đã publish từ commit `6b1832b`; workflow release Windows [53021008523](https://github.com/tamnv2/supra-lan-sync/actions/runs/53021008523) PASS. Chưa nghiệm thu thực địa.
 
 ## Hồ sơ lịch sử của bản 1.0.1 • Windows x64
 
